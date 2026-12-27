@@ -26,7 +26,7 @@ claim input, append history or check authority, not the mutable queue itself.
 A streaming client becomes a recipient **when** its input is claimed, not
 after admission: a failure in that gap used to leave a claimed client hanging
 with no way to settle it (#114). See [`runtime-lanes.ts`](../src/runtime-lanes.ts)
-and [`stream.ts`](../src/turn/stream.ts).
+and [`live-wire.ts`](../src/turn/live-wire.ts).
 
 Keep lane operations synchronous: late stream attachment must not race idle
 lane removal. `/stop` captures the current turn's completion, so its caller
@@ -92,6 +92,8 @@ start: settled when the reply had landed, failed when it had not.
 
 Announce a scheduled turn's failure before it has a run record. Without a
 record or a failure notice, the dispatcher can re-admit the same trigger.
+Shutdown is not a failure: a wake cut before its run record stays open, and
+the next start runs it.
 Store the reply and its landed flag atomically, so a crash cannot leave a
 durable reply that recovery treats as unlanded.
 
@@ -122,7 +124,8 @@ reclassifies the interrupted run, so an append failure leaves it recoverable.
 A run gets one record: boot adds none when the run already left one. A stop
 marks the run in the journal at once, because the process can die before the
 stopped turn writes its record; boot then records it as stopped, not
-interrupted (#1244).
+interrupted (#1244). An app message whose turn had no run yet gets its record
+in the same transaction that closes the boot's stranded-input window.
 See [`unlanded-progress.test.ts`](../src/turn/unlanded-progress.test.ts) and
 [`turn-journal.test.ts`](../src/turn-journal.test.ts).
 

@@ -9,13 +9,14 @@
 
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import type { Desktops } from "../../desktops.ts";
+import type { DesktopOpOpts, Desktops } from "../../desktops.ts";
 import type { LeaseHolder } from "../../desktops-store.ts";
 import { CUA_TOOLS } from '../../desktops-cua.ts';
 import type { CuaTool } from '../../desktops-cua.ts';
 import type { BrowserSignins } from "../../browser-signins.ts";
 import { BoundaryError } from "../../boundary-error.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
+import { discardFrame, gatedCapture } from "./desktop-capture.ts";
 import { log } from "../../log.ts";
 import { defineTool } from '../../tool.ts';
 import type { Tool, ToolOutput, Tools } from '../../tool.ts';
@@ -111,9 +112,10 @@ const TOOL_DESCRIPTIONS = {
 async function withDesktop<T>(
 	deps: ComputerToolDeps,
 	fn: () => Promise<T>,
+	opts?: DesktopOpOpts,
 ): Promise<T | { error: string }> {
 	try {
-		await deps.desktops.claim(deps.desktop, holderOf(deps.conversation));
+		await deps.desktops.claim(deps.desktop, holderOf(deps.conversation), opts);
 		return await fn();
 	} catch (err) {
 		if (err instanceof DesktopLeaseError) return { error: err.message };
@@ -124,25 +126,18 @@ async function withDesktop<T>(
 	}
 }
 
-async function captureRefusal(deps: ComputerToolDeps): Promise<{ error: string } | null> {
-	const gate = await deps.browserSignins?.captureGate(deps.conversation, deps.desktop);
-	return gate === undefined || gate.ok ? null : { error: gate.reason };
-}
-
 function inspectTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: deps.screenshots === true ? TOOL_DESCRIPTIONS.inspectWithFrames : TOOL_DESCRIPTIONS.inspect,
 		input: inspectSchema,
 		execute: async (input) => {
-			const out = await withDesktop(deps, async () =>
-				(await captureRefusal(deps)) ?? await deps.desktops.inspect(deps.desktop, {
+			const out = await withDesktop(deps, () =>
+				gatedCapture(deps, () => deps.desktops.inspect(deps.desktop, {
 					...(input.pid !== undefined ? { pid: input.pid } : {}),
 					...(input.window_id !== undefined ? { windowId: input.window_id } : {}),
-				}),
+				})),
 			);
 			if ("error" in out) return out;
-			const settledRefusal = await captureRefusal(deps);
-			if (settledRefusal !== null) return settledRefusal;
 			const raw: unknown = out.state;
 			const stateObj: Record<string, unknown> = isObject(raw) ? { ...raw } : { state: raw };
 			// Text only (#606): the frame never leaves the box — drop the
@@ -170,7 +165,8 @@ function actTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: TOOL_DESCRIPTIONS.act,
 		input: actSchema,
-		execute: async (input) => {
+		execute: async (input, { abortSignal }) => {
+			const opts = abortSignal === undefined ? undefined : { abortSignal };
 			const tool = input.tool;
 			if (!isCuaTool(tool)) {
 				return {
@@ -182,7 +178,8 @@ function actTool(deps: ComputerToolDeps): Tool {
 					kind: "cua",
 					tool,
 					args: input.args,
-				}),
+				}, opts),
+				opts,
 			);
 			if ("error" in out) return out;
 			return {
@@ -197,13 +194,15 @@ function launchTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: TOOL_DESCRIPTIONS.launch,
 		input: launchSchema,
-		execute: async (input) => {
+		execute: async (input, { abortSignal }) => {
+			const opts = abortSignal === undefined ? undefined : { abortSignal };
 			const out = await withDesktop(deps, () =>
 				deps.desktops.act(deps.desktop, holderOf(deps.conversation), input.observation_id, {
 					kind: "launch",
 					app: "chromium",
 					...(input.url !== undefined ? { url: input.url } : {}),
-				}),
+				}, opts),
+				opts,
 			);
 			if ("error" in out) return out;
 			return {
@@ -219,11 +218,9 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 		description: TOOL_DESCRIPTIONS.screenshot,
 		input: screenshotSchema,
 		execute: async () => {
-			const out = await withDesktop(deps, async () =>
-				(await captureRefusal(deps)) ?? await deps.desktops.screenshot(deps.desktop));
+			const out = await withDesktop(deps, () =>
+				gatedCapture(deps, () => deps.desktops.screenshot(deps.desktop), discardFrame));
 			if ("error" in out) return out;
-			const settledRefusal = await captureRefusal(deps);
-			if (settledRefusal !== null) return settledRefusal;
 			// The durable record is this descriptor string — the PNG
 			// itself already lives at `path` (desktops.screenshot wrote
 			// it); only metadata rides history.

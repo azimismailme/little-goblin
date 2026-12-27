@@ -10,12 +10,17 @@ import type { DesktopRow, LeaseHolder } from '../../desktops-store.ts';
 import { BoundaryError } from "../../boundary-error.ts";
 import { localTime } from "../../local-time.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
+import type { BrowserSignins } from "../../browser-signins.ts";
+import { discardFrame, gatedCapture } from "./desktop-capture.ts";
 
 export interface DesktopToolDeps {
 	conversation: string;
 	workspace: string;
 	desktops: Desktops;
+	browserSignins: Pick<BrowserSignins, "captureGate"> | undefined;
 }
+
+const POOL_CAPTURE_FILE = /^\.shot-\d+\.png$/;
 
 const nameSchema = z
 	.string()
@@ -157,19 +162,25 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 			}
 			const input = parsed.data;
 			abortSignal?.throwIfAborted();
+			const opts = abortSignal === undefined ? undefined : { abortSignal };
 			try {
 				switch (input.action) {
 					case "new": {
 						const { row, note } = await deps.desktops.allocate(
 							input.name,
-							input.image === undefined ? {} : { image: input.image },
+							{ ...(input.image === undefined ? {} : { image: input.image }), ...opts },
 						);
 						return { desktop: view(row), ...(note !== undefined ? { note } : {}) };
 					}
 					case "list":
 						return { desktops: deps.desktops.list().map(view) };
 					case "shot": {
-						const shot = await deps.desktops.screenshot(input.name);
+						const shot = await gatedCapture(
+							{ ...deps, desktop: input.name },
+							() => deps.desktops.screenshot(input.name),
+							discardFrame,
+						);
+						if ("error" in shot) return shot;
 						return {
 							observation_id: shot.id,
 							path: shot.path,
@@ -177,29 +188,29 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 						};
 					}
 					case "claim": {
-						const row = await deps.desktops.claim(input.name, selfHolder());
+						const row = await deps.desktops.claim(input.name, selfHolder(), opts);
 						return {
 							desktop: view(row),
 							...(row.note !== undefined ? { note: row.note } : {}),
 						};
 					}
 					case "release": {
-						await deps.desktops.release(input.name, selfHolder());
+						await deps.desktops.release(input.name, selfHolder(), opts);
 						return { released: input.name };
 					}
 					case "handoff": {
-						await deps.desktops.handoff(input.name, selfHolder(), targetHolderOf(input.to_holder));
+						await deps.desktops.handoff(input.name, selfHolder(), targetHolderOf(input.to_holder), opts);
 						return { handed_off: input.name, to: input.to_holder };
 					}
 					case "reserve": {
-						await deps.desktops.reserve(input.name, input.reserved);
+						await deps.desktops.reserve(input.name, input.reserved, opts);
 						return { name: input.name, reserved: input.reserved };
 					}
 					case "network": {
 						await deps.desktops.setNetwork(
 							input.name,
 							input.enabled,
-							abortSignal === undefined ? undefined : { abortSignal },
+							opts,
 						);
 						return {
 							name: input.name,
@@ -225,7 +236,7 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 								input.name,
 								staged,
 								input.to,
-								abortSignal === undefined ? undefined : { abortSignal },
+								opts,
 							);
 							return {
 								imported: input.to,
@@ -243,11 +254,14 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 								error: `export destination must be workspace-relative, got absolute: ${rel}`,
 							};
 						}
-						const { data, note } = await deps.desktops.catFile(
-							input.name,
-							input.from,
-							abortSignal === undefined ? undefined : { abortSignal },
+						if (POOL_CAPTURE_FILE.test(basename(input.from))) {
+							return { error: "export refused: that is a desktop capture file. Use shot instead." };
+						}
+						const file = await gatedCapture({ ...deps, desktop: input.name }, () =>
+							deps.desktops.catFile(input.name, input.from, opts),
 						);
+						if ("error" in file) return file;
+						const { data, note } = file;
 						abortSignal?.throwIfAborted();
 						const out = exportBytes(deps.workspace, dirname(rel), basename(rel), data);
 						if ("error" in out) return { error: `export ${out.error}` };
@@ -261,7 +275,7 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 						await deps.desktops.destroy(
 							input.name,
 							selfHolder(),
-							abortSignal === undefined ? undefined : { abortSignal },
+							opts,
 						);
 						return { destroyed: input.name };
 					}

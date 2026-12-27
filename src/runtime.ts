@@ -89,7 +89,7 @@ import {
 	type LiveSubscriber,
 	liveElapsed,
 	openLive,
-} from "./turn/stream.ts";
+} from "./turn/live-wire.ts";
 import type { StreamOutcome } from "./turn/attempt-recorder.ts";
 import {
 	openToolAuthority,
@@ -108,6 +108,7 @@ import { channelOf } from "./conversation-address.ts";
 import { isOperatorChat } from "./targets.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
+import { withdrawnInputMetadata } from "./turn/withdrawn-input.ts";
 import { EMPTY_ANSWER_TEXT, emptyAnswerNotice } from "./turn/empty-answer.ts";
 import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";
@@ -180,8 +181,8 @@ export interface Cancellation {
 }
 
 export class FencedError extends Error {
-	constructor(convId: string) {
-		super(`turn fenced: conversation ${convId} epoch advanced`);
+	constructor(convId: string, cause = "epoch advanced") {
+		super(`turn fenced: conversation ${convId} ${cause}`);
 		this.name = "FencedError";
 	}
 }
@@ -231,6 +232,7 @@ export class Runtime {
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
+	private readonly stopListeners: Array<(convId: string) => boolean> = [];
 	private loopWatchdog: { decide: System1Client["decide"]; every: number } | null = null;
 	private turnCounter = 0;
 	private lastTurns = new Map<string, PriorTurnContext>();
@@ -245,12 +247,29 @@ export class Runtime {
 		this.mounted = mount;
 	}
 
+	onStop(listener: (convId: string) => boolean): void {
+		this.stopListeners.push(listener);
+	}
+
+	private announceStop(convId: string): boolean {
+		let stopped = false;
+		for (const listener of this.stopListeners) {
+			try {
+				stopped = listener(convId) || stopped;
+			} catch (err) {
+				log.error("stop listener failed", err, { conversation: convId });
+			}
+		}
+		return stopped;
+	}
+
 	private getMount(): RuntimeMount {
 		if (this.mounted === null) throw new Error("runtime not mounted — boot-order bug");
 		return this.mounted;
 	}
 
-	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain"> {
+	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "restarting"> {
+		if (this.closed) return "restarting";
 		const requests = this.deps.actionRequests;
 		if (requests === undefined) return "gone";
 		let request: ReturnType<typeof requests.get>;
@@ -334,6 +353,10 @@ export class Runtime {
 			}
 		} catch (err) {
 			return expire(`could not check the target: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		if (this.closed) {
+			log.info("action request left for the next boot — runtime closed", { request: id, conversation: request.conversationId, tool: request.tool });
+			return "restarting";
 		}
 		let started: boolean;
 		try {
@@ -597,7 +620,8 @@ export class Runtime {
 		}
 		const drains: Promise<void>[] = [];
 		for (const convId of this.lanes.conversationIds()) {
-			drains.push(this.stop(convId).settled);
+			const epoch = this.deps.store.epochOf(convId);
+			if (epoch !== null) drains.push(this.cancelFenced(convId, epoch).settled);
 		}
 		drains.push(...this.lanes.drainingPromises());
 		await Promise.all(drains);
@@ -641,15 +665,20 @@ export class Runtime {
 	private cancelFenced(convId: string, epoch: number): Cancellation {
 		if (
 			!Number.isSafeInteger(epoch) ||
-			epoch <= 0 ||
+			epoch < 0 ||
 			this.deps.store.get(convId)?.epoch !== epoch
 		) {
 			throw new Error(
 				`cannot cancel conversation ${convId}: committed epoch ${epoch} no longer matches`,
 			);
 		}
-		if (!this.closed) this.noteStopped(convId);
+		let childrenStopped = false;
+		if (!this.closed) {
+			this.noteStopped(convId);
+			childrenStopped = this.announceStop(convId);
+		}
 		const dropped = this.lanes.dropAll(convId);
+		const stopped = dropped.stopped || childrenStopped;
 		const notSent = dropped.turns
 			.filter((turn) => turn.pending !== undefined)
 			.map((turn) => ({ id: turn.pending!.id, message: turn.message }));
@@ -671,13 +700,17 @@ export class Runtime {
 			c.resolve({ kind: "noop", reason: "stopped" });
 		}
 		const reviewsCancelled = this.reviewer ? this.reviewer.cancelReviews(convId) : 0;
-		if (dropped.stopped) {
-			log.info("turn stopped", { conversation: convId, epoch, reviewsCancelled });
+		if (stopped) {
+			log.info(dropped.stopped ? "turn stopped" : "waiting children stopped", {
+				conversation: convId,
+				epoch,
+				reviewsCancelled,
+			});
 		} else {
 			log.debug("stop — nothing was running", { conversation: convId, epoch, reviewsCancelled });
 		}
 		return {
-			stopped: dropped.stopped,
+			stopped,
 			settled: Promise.all(notifies).then(() => undefined),
 			reviewsCancelled,
 			active: this.lanes.activeTurn(convId) ?? Promise.resolve(),
@@ -903,14 +936,20 @@ export class Runtime {
 	}
 
 	private checkAuthority(convId: string, epoch: number): void {
-		const current = this.deps.store.epochOf(convId) ?? undefined;
-		if (current !== epoch) throw new FencedError(convId);
+		if (this.closed) throw new FencedError(convId, "the process is shutting down");
+		if (!this.holdsAuthority(convId, epoch)) throw new FencedError(convId);
+	}
+
+	private holdsAuthority(convId: string, epoch: number): boolean {
+		return !this.closed && this.deps.store.epochOf(convId) === epoch;
 	}
 
 	private dropWithdrawn(convId: string): Promise<void>[] {
 		return this.lanes.takeWithdrawn(convId).map(({ turn, reason }) => {
 			log.info("queued input withdrawn before its turn", { conversation: convId, reason });
-			this.deps.store.append(convId, [noticeMessage(reason)]);
+			this.deps.store.append(convId, [
+				noticeMessage(reason, turn.seq === null ? undefined : withdrawnInputMetadata(turn.seq)),
+			]);
 			return this.notifyDone(turn, { kind: "fenced", withdrawn: true });
 		});
 	}
@@ -921,20 +960,25 @@ export class Runtime {
 		live: LiveWire,
 		members: ClaimedTurn[],
 	): ClaimedTurn[] {
-		void Promise.all(this.dropWithdrawn(convId));
 		return claimMembers<ClaimedTurn>(
 			convId,
-			() =>
-				this.lanes.claim(
-					convId,
-					sink.delivery === "stream",
-					false,
-					(turns) => this.materializeClaimed(convId, turns),
-					true,
-				),
+			() => this.claimForRunningTurn(convId, sink),
 			live,
 			members,
 		) as ClaimedTurn[];
+	}
+
+	private claimForRunningTurn(convId: string, sink: TurnSink): ClaimedTurn[] {
+		for (const reason of this.lanes.holdWithdrawn(convId)) {
+			log.info("withdrawn input kept out of the running turn", { conversation: convId, reason });
+		}
+		return this.lanes.claim(
+			convId,
+			sink.delivery === "stream",
+			false,
+			(turns) => this.materializeClaimed(convId, turns),
+			true,
+		);
 	}
 
 	private async recallMemory(
@@ -1128,7 +1172,7 @@ export class Runtime {
 		let admittedEpoch: number | undefined;
 		const notifyAll = async (done: TurnDone) => {
 			const final = this.withCause(done);
-			if (final.kind === "error" && (admittedEpoch === undefined || store.get(convId)?.epoch === admittedEpoch))
+			if (final.kind === "error" && (admittedEpoch === undefined || this.holdsAuthority(convId, admittedEpoch)))
 				this.keepFailure(convId, turns, final.message);
 			this.turnEndWatchers.set(convId, this.hasConversationWatchers(convId));
 			endLive(live, final, convId);
@@ -1217,7 +1261,7 @@ export class Runtime {
 			const eligible = store.memoryEligibility(convId).eligibleSeqs;
 			return admissionExchangeExcluded || [...ownedInputSeqs].some((seq) => !eligible.has(seq));
 		};
-		const holdsAuthority = (): boolean => store.get(convId)?.epoch === epoch;
+		const holdsAuthority = (): boolean => this.holdsAuthority(convId, epoch);
 		sink.setAuthorityCheck?.(
 			holdsAuthority,
 			snapshot.anchorSeq,
@@ -1258,7 +1302,7 @@ export class Runtime {
 			runOwnership: this.getMount().runOwnership,
 			modelFallbacks: this.deps.modelFallbacks,
 			convId,
-			epoch,
+			holdsAuthority,
 			convModel: conv.model,
 			recovery,
 			ownedInputSeqs,
@@ -1432,6 +1476,7 @@ export class Runtime {
 									return { refused: `this artifact can't be filed for approval: ${err instanceof Error ? err.message : String(err)}` };
 								}
 							}
+							a.checkAuthority();
 							const request = store.file({
 								conversationId: convId,
 								runId: call.runId,
@@ -1525,6 +1570,7 @@ export class Runtime {
 			});
 		}
 		const persistedTools = await persistableToolSet(tools);
+		this.checkAuthority(convId, epoch);
 		if ("unpersistable" in persistedTools) {
 			journaled(() => this.deps.store.saveLastTurnTools(convId, epoch, null));
 			log.warn("last-turn tools not persistable", {
@@ -1720,14 +1766,7 @@ export class Runtime {
 			messages: view.messages,
 			tools,
 			view: view.ctx,
-			claimSteers: () =>
-				this.lanes.claim(
-					convId,
-					sink.delivery === "stream",
-					false,
-					(claimed) => this.materializeClaimed(convId, claimed),
-					true,
-				),
+			claimSteers: () => this.claimForRunningTurn(convId, sink),
 			unrequeueSteers: (steered) => this.lanes.unrequeue(convId, steered),
 			settle: (m, done) => void this.notifyDone(m, done),
 			steerMarkSeed: snapshot.steerMarkSeed,
@@ -1903,9 +1942,10 @@ export class Runtime {
 		let seenSeq = view.sentSeqMax ?? view.claudeRec?.seenSeq ?? 0;
 		if (foldedSeqs.size > 0) {
 			const top = Math.max(...foldedSeqs);
+			const withdrawn = this.lanes.withdrawnSeqs(convId);
 			const unsent = this.deps.store
 				.modelEntries(convId)
-				.filter((e) => e.seq > seenSeq && e.seq <= top && !foldedSeqs.has(e.seq))
+				.filter((e) => e.seq > seenSeq && e.seq <= top && !foldedSeqs.has(e.seq) && !withdrawn.has(e.seq))
 				.map((e) => e.seq);
 			if (unsent.length === 0) seenSeq = top;
 			else {
