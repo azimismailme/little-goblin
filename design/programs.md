@@ -202,7 +202,11 @@ operator hears about a fresh run only when it is blocked, fails, is
 unconfirmed, needs the operator, or passes a message with its report; a
 reported message posts a notice in the program's own chat that reads as a
 chat message: the program's name, the run's own words, and one link to its
-chat. The program's run history links each run to its chat, and the
+chat. When the run or the program's chat is off the record, the words stay out
+of every other chat: the notice says only that the program has news, by id
+when its chat is off the record, with the link.
+A private chat still gets its own program's words (operator, 2026-12-27,
+#1348). The program's run history links each run to its chat, and the
 approval card shows the run mode. The model picks the mode when it drafts a
 program: `chat` when every run should bring a message (a daily digest), `fresh` when the operator should hear only if something happens
 ("tell me if the price drops").

@@ -143,7 +143,9 @@ const ALERT_DETAIL = `WITH ran AS (
 		FROM ran
 	)
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
-		r.outcome, r.message, r.conversation_id,
+		r.outcome, r.conversation_id,
+		CASE WHEN (a.on_record AND COALESCE(c.memory_excluded, 0) = 0) OR ${offRecordSql("a.home")} = 1
+			THEN r.message END AS message,
 		a.home,
 		CASE WHEN a.on_record THEN a.name END AS program_name,
 		CASE WHEN a.on_record THEN a.bot_name END AS bot_name,
@@ -293,6 +295,10 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string | null 
 	if (problem === "message" && said !== null && name !== "") {
 		const link = chatLink("See the run");
 		return `**${name}:**${afterLabel(said)}${link === null ? "" : `\n\n${link}`}`;
+	}
+	if (problem === "message" && said === null) {
+		const link = chatLink("Open the run's chat");
+		return `${programLabel(row)} has news.\n\n${link ?? "Open Programs for its run history."}`;
 	}
 	const orphaned = problem === "submit_failed" && row.chat_gone === 1 && row.program_exists === 1;
 	const at = new Date(row.scheduled_for);
