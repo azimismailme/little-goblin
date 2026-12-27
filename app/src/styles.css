@@ -5674,8 +5674,6 @@ a.pill {
 .prompt-review {
 	display: flex;
 	flex-direction: column;
-	gap: 0.75rem;
-	padding: 0.75rem;
 }
 .prompt-review-item {
 	display: flex;
