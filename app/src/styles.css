@@ -6744,6 +6744,13 @@ select.ui-input option {
 	details.status-raw summary {
 		padding-block: 0.6rem;
 	}
+	.msheet-head {
+		padding-block: 0.35rem;
+	}
+	.msheet-head button {
+		min-width: 2.25rem;
+		min-height: 2.25rem;
+	}
 	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title, .note-select) {
 		position: relative;
 	}
