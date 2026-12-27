@@ -200,7 +200,8 @@ the first worker to control a page does not cause that reload. While the
 page is open, it asks the browser to check for that replacement every five
 seconds. This keeps an online SPA from running an old client against the
 new backend. That reload waits until no recording and no upload is running
-(ruling 2026-12-24).
+(ruling 2026-12-24), and while an Android share is pending: the phone hands
+it over once (operator, 2026-12-27, #1374).
 
 **App-native Web Push (ruling 2026-10-22, operator ask: closed-app app
 turns must ring without Telegram).** Enablement is explicit per browser on
@@ -1287,6 +1288,11 @@ as [needs you](../GLOSSARY.md) until it is closed.
 - **Typed answer** (operator, 2026-12-25, #1243). The card has a box for an
   answer that no button fits. It sends the same `[ask]` message as a button
   and closes the question. It is off while a reply runs, but keeps its text.
+  The text survives a reload and a change of chat (operator, 2026-12-27,
+  #1374). It is kept in this browser's localStorage, one entry per question.
+  It is removed when the answer is sent, the box is emptied or the question is
+  no longer open. Archiving the chat also removes it. If the question closes
+  elsewhere while the app is shut, the text goes the next time the app opens.
 - **A dismissal reaches Goblin quietly** (operator, 2026-12-25, #1243). "No
   answer needed" still sends nothing and starts no reply. The next turn in
   that chat, or in the newest roll for a rolling-chat question, carries one

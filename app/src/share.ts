@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
+import { holdReload } from "./holds.ts";
 
 const fileNameSchema = z.object({
 	name: z.string().min(1),
@@ -134,6 +135,7 @@ export function usePendingShare(): {
 		let newest = 0;
 		const take = async () => {
 			let mine = newest;
+			const release = holdReload();
 			try {
 				const taken = takeResultSchema.parse(await plugin.take()).share;
 				if (taken === null) return;
@@ -149,6 +151,8 @@ export function usePendingShare(): {
 					setShare(null);
 					setUnreadable(true);
 				}
+			} finally {
+				release();
 			}
 		};
 		void Promise.resolve()

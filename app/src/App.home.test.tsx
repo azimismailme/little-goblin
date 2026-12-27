@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AppAttentionItem, AppBot, AppBotPatch, AppConfigView, AppConversationList } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
+import { loadAskAnswer, saveAskAnswer } from "./askAnswer.ts";
 import { textDraft } from "./chat/draft.ts";
 import { loadComposerDraft, saveComposerDraft } from "./composerDraft.ts";
 import { LIST_ENTRY, confirmText, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
@@ -646,6 +647,15 @@ describe("home screen", () => {
 		expect(container.querySelector('.bot-row a[aria-current="page"]')?.textContent).toContain("Workshop");
 		await click(".rolling-history-bar button");
 		expect(win.location.pathname).toBe("/app/c/workshop");
+	});
+
+	test("opening the app clears typed answers of closed questions and keeps the open one's", async () => {
+		attention = [{ ...approval, id: "ask:7", kind: "ask" }];
+		saveAskAnswer(7, "still open");
+		saveAskAnswer(8, "closed elsewhere");
+		await open("/app/");
+		expect(loadAskAnswer(7)).toBe("still open");
+		expect(loadAskAnswer(8)).toBe("");
 	});
 
 	test("a bot row links to the same earlier conversation that its click opens", async () => {

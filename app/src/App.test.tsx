@@ -26,6 +26,7 @@ import { textDraft } from "./chat/draft.ts";
 import { loadComposerDraft, loadStagedPins, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
 import { flatLine } from "./flatText.ts";
+import { whenNothingHeld } from "./holds.ts";
 import { ALWAYS_ROLLING_SHARE_KEY } from "./share.ts";
 import {
 	clickConfirm,
@@ -2300,6 +2301,39 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(win.location.pathname).toBe("/app/rolling");
 		expect(container.querySelector(".send-to-sheet")).toBeNull();
 	});
+
+	for (const choice of ["a pick", "Escape"]) {
+		test(`the automatic reload waits while a share is pending, then runs after ${choice}`, async () => {
+			installDrawerGlobals();
+			Reflect.set(win, "Capacitor", {
+				Plugins: {
+					GoblinShare: {
+						addListener: () => ({ remove: async () => {} }),
+						take: async () => ({ share: { text: "shared text", subject: null, files: [] } }),
+					},
+				},
+			});
+			await mount();
+			await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+			let reloads = 0;
+			whenNothingHeld(() => {
+				reloads++;
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 700));
+			});
+			expect(reloads).toBe(0);
+			if (choice === "Escape")
+				await act(async () => {
+					win.document.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+				});
+			else await click([...container.querySelectorAll(".send-to-actions button")].find((button) =>
+				button.textContent === "Little Goblin",
+			));
+			await waitFor(() => reloads === 1, "the reload after the share");
+			expect(composerText()).toBe(choice === "Escape" ? "" : "shared text");
+		});
+	}
 
 	test("an empty native take result shows no unreadable alert or share sheet", async () => {
 		installDrawerGlobals();

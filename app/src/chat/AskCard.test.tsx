@@ -6,6 +6,7 @@ import type { ToolUIPart, UIMessage } from "ai";
 import { LiveStore } from "../live.ts";
 import { sdkDomGlobals } from "../sdkDom.ts";
 import { LiveProvider } from "../useLive.tsx";
+import { useClearClosedAnswers } from "../askAnswer.ts";
 import { AskCard } from "./AskCard.tsx";
 import { HandoverCard } from "./HandoverCard.tsx";
 import { MessageParts } from "./MessageParts.tsx";
@@ -47,7 +48,7 @@ async function mount(node: ReactNode) {
 	win.document.body.innerHTML = '<div id="root"></div>';
 	container = win.document.querySelector("#root") as unknown as HTMLElement;
 	installed = [];
-	for (const [name, value] of [["window", win], ["document", win.document], ...sdkDomGlobals(win)] as const) {
+	for (const [name, value] of [["window", win], ["document", win.document], ["localStorage", win.localStorage], ...sdkDomGlobals(win)] as const) {
 		installed.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 		Reflect.set(globalThis, name, value);
 	}
@@ -371,4 +372,78 @@ test("an answer that could not be sent leaves the question open, and one that wa
 	await tap();
 	expect(actions).toHaveLength(2);
 	expect(closes).toHaveLength(2);
+});
+
+const answerBox = () => container.querySelector<HTMLInputElement>('input[aria-label="Your answer"]');
+
+async function remount(node: ReactNode) {
+	await act(async () => root?.unmount());
+	root = createRoot(container);
+	await act(async () => root?.render(node));
+}
+
+function ClearClosed() {
+	useClearClosedAnswers();
+	return null;
+}
+
+test("a typed answer comes back after the card is gone; a sent one does not", async () => {
+	oldFetch = globalThis.fetch;
+	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method === "POST") throw new Error("offline");
+		return Response.json({ items: [{ id: "ask:12" }], unavailable: [] }, { headers: { "x-goblin-version": "v1" } });
+	}) as unknown as typeof fetch;
+	const actions: string[] = [];
+	const card = () => <LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => void actions.push(text)} busy={false} token={null} /></LiveProvider>;
+	await mount(card());
+	await typeAnswer(answerBox()!, "Tomorrow at noon");
+	await remount(card());
+	expect(answerBox()!.value).toBe("Tomorrow at noon");
+	await act(async () => container.querySelector<HTMLButtonElement>(".ask-send")!.click());
+	expect(actions).toEqual(["[ask] When should the nudge fire? → Tomorrow at noon"]);
+	expect(win.localStorage.length).toBe(0);
+	await remount(card());
+	expect(answerBox()!.value).toBe("");
+});
+
+test("an answer the chat refused to send stays stored", async () => {
+	oldFetch = globalThis.fetch;
+	globalThis.fetch = (async () => Response.json({ items: [{ id: "ask:12" }], unavailable: [] })) as unknown as typeof fetch;
+	const card = () => <LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={async () => false} busy={false} token={null} /></LiveProvider>;
+	await mount(card());
+	await typeAnswer(answerBox()!, "Tomorrow");
+	await act(async () => container.querySelector<HTMLButtonElement>(".ask-send")!.click());
+	await remount(card());
+	expect(answerBox()!.value).toBe("Tomorrow");
+});
+
+test("dismissing a question clears its typed answer", async () => {
+	oldFetch = globalThis.fetch;
+	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+		init?.method === "POST"
+			? Response.json({ ok: true, closed: true })
+			: Response.json({ items: [{ id: "ask:12" }], unavailable: [] }, { headers: { "x-goblin-version": "v1" } })) as unknown as typeof fetch;
+	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={() => {}} busy={false} token={null} /></LiveProvider>);
+	await typeAnswer(answerBox()!, "Tomorrow");
+	expect(win.localStorage.length).toBe(1);
+	await act(async () => container.querySelector<HTMLButtonElement>(".ask-dismiss")!.click());
+	expect(win.localStorage.length).toBe(0);
+});
+
+test("a stored answer goes when its question is gone, even with the chat closed; other storage stays", async () => {
+	oldFetch = globalThis.fetch;
+	globalThis.fetch = (async () => new Response("offline", { status: 503 })) as unknown as typeof fetch;
+	const open = liveStore();
+	const card = <LiveProvider store={open}><ClearClosed /><AskCard part={part("open")} onAction={() => {}} busy={false} token={null} /></LiveProvider>;
+	await mount(card);
+	await typeAnswer(answerBox()!, "Tomorrow");
+	win.localStorage.setItem("other", "kept");
+	await remount(<LiveProvider store={new LiveStore(null)}><ClearClosed /></LiveProvider>);
+	expect(win.localStorage.length).toBe(2);
+	const closed = liveStore(false);
+	closed.update("attention", () => ({ items: [], unavailable: [] }));
+	globalThis.fetch = (async () => Response.json({ items: [], unavailable: [] }, { headers: { "x-goblin-version": "v2" } })) as unknown as typeof fetch;
+	await remount(<LiveProvider store={closed}><ClearClosed /></LiveProvider>);
+	expect(win.localStorage.length).toBe(1);
+	expect(win.localStorage.getItem("other")).toBe("kept");
 });
