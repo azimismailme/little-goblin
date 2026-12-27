@@ -333,6 +333,7 @@ export async function askVision(query: VisionQuery, deps: VisionCallDeps): Promi
 					// The signal's own reason rides through onAbort — it can
 					// legally be any value, so throw it as captured rather
 					// than narrowing it to Error.
+					// oxlint-disable-next-line typescript/only-throw-error -- an abort reason may be any value, and callers get the one the signal carried
 					if (abortReason !== undefined) throw abortReason;
 					throw new Error(`vision call aborted (${part.reason ?? "no reason"})`);
 				}

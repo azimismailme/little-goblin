@@ -18,7 +18,7 @@ export interface RunRecordFallback {
 }
 
 export interface RunRecord {
-	readonly journalFault: { current: unknown };
+	readonly journalFault: { current: Error | undefined };
 	journaled<T>(op: () => T): T;
 	stampRun(
 		status: "fenced" | "completed" | "error",
@@ -69,12 +69,14 @@ export function openRunRecord(deps: RunRecordDeps): RunRecord {
 			]);
 		},
 	};
-	const journalFault: { current: unknown } = { current: undefined };
+	const journalFault: { current: Error | undefined } = { current: undefined };
 	const journaled = <T>(op: () => T): T => {
 		try {
 			return op();
 		} catch (err) {
-			if (journalFault.current === undefined) journalFault.current = err;
+			if (journalFault.current === undefined) {
+				journalFault.current = err instanceof Error ? err : new Error(String(err), { cause: err });
+			}
 			throw err;
 		}
 	};

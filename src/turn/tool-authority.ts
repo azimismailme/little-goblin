@@ -53,7 +53,7 @@ export interface ToolAuthorityDeps {
 	record: ToolAuthorityRecord;
 	journal: TurnJournal | undefined;
 	journaled<T>(op: () => T): T;
-	journalFault: { current: unknown };
+	journalFault: { current: Error | undefined };
 	onJournalFault(): void;
 	runOwnership?: RunOwnershipHooks | undefined;
 	checkAuthority(): void;

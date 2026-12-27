@@ -23,7 +23,7 @@ export function fenceTools(opts: {
 	checkAuthority: () => void;
 	runId?: string;
 	guard?: RetryGuard | undefined;
-	journalFault?: { current: unknown };
+	journalFault?: { current: Error | undefined };
 	onJournalFault?: () => void;
 	steerWaiting?: (() => boolean) | undefined;
 	sources: SourceStore;
@@ -42,7 +42,7 @@ export function fenceTools(opts: {
 			write();
 		} catch (err) {
 			if (journalFault !== undefined && journalFault.current === undefined) {
-				journalFault.current = err;
+				journalFault.current = err instanceof Error ? err : new Error(String(err), { cause: err });
 			}
 			onJournalFault?.();
 			throw err;
