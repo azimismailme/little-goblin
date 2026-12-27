@@ -3994,7 +3994,20 @@ button.pathchip:hover svg {
 }
 @container (max-width: 40rem) {
 	.archive-table .dt-row {
-		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 0.4rem;
+	}
+	.archive-table a.dt-main {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.archive-table a.dt-main small {
+		white-space: nowrap;
+	}
+	.archive-table .dt-row > .dt-status {
+		grid-column: 1;
+		grid-row: 2;
+		justify-content: flex-start;
 	}
 }
 
@@ -4646,6 +4659,12 @@ button.pathchip:hover svg {
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 0.35rem 0.5rem;
+}
+.chain-head:has(> .keystat) > .fav-cell {
+	flex-basis: 16rem;
+}
+.chain-head > .keystat ~ .chain-btns {
+	margin-left: auto;
 }
 .chain-head .fav-name,
 .chain-head .fav-ref {
@@ -7097,6 +7116,9 @@ select.ui-input option {
 }
 .proj-sec-head .ops-h2 {
 	margin: 0;
+}
+.notes-manager > .ops-back {
+	margin-bottom: 0.75rem;
 }
 .proj-seg {
 	flex-wrap: nowrap;
@@ -9751,6 +9773,18 @@ button.link:hover {
 .bot-settings-fields .frow {
 	flex: 1 1 12rem;
 	margin: 0;
+}
+.bot-settings-move {
+	margin-top: 1rem;
+}
+.bot-save {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem 0.75rem;
+}
+.bot-save span {
+	flex: 1 1 12rem;
 }
 .bot-settings-move p {
 	margin: 0 0 0.75rem;
