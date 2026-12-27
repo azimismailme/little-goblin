@@ -11,8 +11,10 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 import type { ConfigRef } from "../config.ts";
-import { splitModelRef, type Config } from "../config-schema.ts";
-import { scopedAgentChildren, type AgentChildren } from "../agent-children.ts";
+import { splitModelRef } from "../config-schema.ts";
+import type { Config } from "../config-schema.ts";
+import { scopedAgentChildren } from "../agent-children.ts";
+import type { AgentChildren } from "../agent-children.ts";
 import { loadAgentTypes } from "../agent-types.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
@@ -34,19 +36,16 @@ import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
-import {
-	type DelegateToolDeps,
-	makeTools,
-	type TranscribeToolDeps,
-	type VisionToolDeps,
-} from "./tools/mod.ts";
+import { makeTools } from "./tools/mod.ts";
+import type { DelegateToolDeps, TranscribeToolDeps, VisionToolDeps } from "./tools/mod.ts";
 import { withAgent } from "./tools/agent.ts";
 import { agentChildToolNames } from "./tools/computer.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
 import { withGoblinCommands } from "./tools/goblin-channel.ts";
-import { publicLookupTool, type PublicLookupDeps } from "./tools/public-lookup.ts";
+import { publicLookupTool } from "./tools/public-lookup.ts";
+import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { requestSecretTool } from "./tools/request-secret.ts";
 import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
@@ -61,7 +60,8 @@ import { handoverTool } from "./tools/handover.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import type { GitHub } from "../github.ts";
 import type { SourceStore } from "../sources.ts";
-import { isHosted, type Tools } from "../tool.ts";
+import { isHosted } from "../tool.ts";
+import type { Tools } from "../tool.ts";
 import { PUBLIC_TOOL_NAMES } from "./tool-policy.ts";
 import { transcriptionChainIsLocal } from "./transcribe.ts";
 

@@ -5,7 +5,8 @@ import { z } from "zod";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { breakBlocks } from "../../linkedom.ts";
-import { defineTool, type ToolOutput } from "../../tool.ts";
+import { defineTool } from "../../tool.ts";
+import type { ToolOutput } from "../../tool.ts";
 import type { JSONValue } from "../../message.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config, FetchConfig } from "../../config-schema.ts";
@@ -27,10 +28,8 @@ import {
 	str,
 	TEXTUAL,
 	VENDOR_ERROR_LOGGED,
-	type HttpMeta,
-	type WebControl,
-	type WebToolDeps,
 } from "./web.ts";
+import type { HttpMeta, WebControl, WebToolDeps } from "./web.ts";
 
 const TIMEOUT_MS = 30_000;
 const LOCAL_TIMEOUT_MS = 20_000;

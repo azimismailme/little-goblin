@@ -3,13 +3,12 @@ import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
 import type { ProgramProposal } from "../../program-proposals.ts";
 import { PROPOSAL_CHARTER_MAX } from "../../program-proposals.ts";
-import {
-	requiresApproval,
-	startProgramOps,
-	type EditableProgramPatch,
-	type ProgramOpResult,
-	type ProgramOps,
-	type ProgramStaged,
+import { requiresApproval, startProgramOps } from "../../program-ops.ts";
+import type {
+	EditableProgramPatch,
+	ProgramOpResult,
+	ProgramOps,
+	ProgramStaged,
 } from "../../program-ops.ts";
 import { appConversationOf } from "../../targets.ts";
 import type { ProgramRun } from "../../program-runs.ts";

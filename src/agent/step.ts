@@ -4,7 +4,8 @@
 import type { RuntimeDeps } from "../runtime.ts";
 
 import type { ConfigRef } from "../config.ts";
-import { splitModelRef, type ThinkingLevel } from "../config-schema.ts";
+import { splitModelRef } from "../config-schema.ts";
+import type { ThinkingLevel } from "../config-schema.ts";
 import type { AuthStore } from "../auth.ts";
 import type { CacheObservation } from "../cache-observation.ts";
 import type { Conversation } from "../conversation-read.ts";
@@ -30,7 +31,8 @@ import type { ClaudeEngine } from "./claude-code/mod.ts";
 import type { MediaPosition } from "./attachments.ts";
 import type { PrefixStep } from "../turn/prefix-summary.ts";
 import { makePrefixFlush } from "../turn/prefix-summary.ts";
-import { generate, type ModelCall } from "./generate.ts";
+import { generate } from "./generate.ts";
+import type { ModelCall } from "./generate.ts";
 
 // A flush reads notes before it edits them: list, read, then a few writes.
 const FLUSH_MAX_STEPS = 8;

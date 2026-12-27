@@ -6,7 +6,8 @@ import { defineTool } from "../../tool.ts";
 import { readImport, resolveExport, writeExportBytes } from "../../box-files.ts";
 import { imageRefSchema } from "../../config-schema.ts";
 import { BoundaryError } from "../../boundary-error.ts";
-import { SandboxError, type Sandboxes } from "../../sandboxes.ts";
+import { SandboxError } from "../../sandboxes.ts";
+import type { Sandboxes } from "../../sandboxes.ts";
 import { truncateTail } from "./truncate.ts";
 
 const MAX_OUTPUT = 100 * 1024;

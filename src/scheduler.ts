@@ -6,8 +6,10 @@ import { isObject } from "./narrow.ts";
 import type { MailHit } from "./mail.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
-import { wakeFreshRun, wakeTarget, type WakeDeps } from "./wake.ts";
-import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } from "./programs.ts";
+import { wakeFreshRun, wakeTarget } from "./wake.ts";
+import type { WakeDeps } from "./wake.ts";
+import { latestFireAtOrBefore, missedCount } from "./programs.ts";
+import type { Program, ProgramsStore } from "./programs.ts";
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
@@ -19,7 +21,8 @@ import type { Runtime } from "./runtime.ts";
 import type { SourceStore } from "./sources.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
-import { after, every, type Timer } from "./timing.ts";
+import { after, every } from "./timing.ts";
+import type { Timer } from "./timing.ts";
 
 export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;

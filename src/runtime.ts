@@ -5,14 +5,18 @@ import { conversationWorkdir } from "./conversation-workdir.ts";
 import { fileActionTarget, sameActionTarget } from "./action-request-target.ts";
 import { hiddenTextRefusal } from "./hidden-text.ts";
 import { isHandoverCard } from "./handover-message.ts";
-import { isHosted, type Tool, type Tools } from "./tool.ts";
+import { isHosted } from "./tool.ts";
+import type { Tool, Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
-import { isClaudeStep, quoteRoleMarkers, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
+import { isClaudeStep, quoteRoleMarkers } from "./agent/claude-code/mod.ts";
+import type { ClaudeEngine, ClaudeStep } from "./agent/claude-code/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
-import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
+import { chooseBoundary } from "./agent/compaction.ts";
+import type { CompactionOutcome, PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
 import { resolveSkillRef } from "./agent/skill-inject.ts";
-import { landedBy, lastInputTokensOf, type Conversation } from "./conversation-read.ts";
+import { landedBy, lastInputTokensOf } from "./conversation-read.ts";
+import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { OutgoingFile } from "./agent/tools/send.ts";
 import {
@@ -21,53 +25,47 @@ import {
 	diffDeclarations,
 	foldDeclarations,
 	storedToolChanges,
-	type ToolChange,
 } from "./agent/tool-declarations.ts";
+import type { ToolChange } from "./agent/tool-declarations.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
 import { compactionSummaryId } from "./tags.ts";
-import { PendingInputs, type PendingInput, type PendingInputMode } from "./pending-input.ts";
-import { type Bump, runFence } from "./fence.ts";
+import { PendingInputs } from "./pending-input.ts";
+import type { PendingInput, PendingInputMode } from "./pending-input.ts";
+import { runFence } from "./fence.ts";
+import type { Bump } from "./fence.ts";
 import { log } from "./log.ts";
 import {
 	activeExchangeExcluded,
-	type MemoryTurnDeps,
 	memoryBoundEntries,
 	messageText,
-	type RecallContext,
 	recallMemory,
 } from "./memory/mod.ts";
+import type { MemoryTurnDeps, RecallContext } from "./memory/mod.ts";
 import type { PriorTurnContext } from "./reviewer-evidence.ts";
 import { Reviewer } from "./reviewer.ts";
-import {
-	LaneRegistry,
-	type ClaimedTurn,
-	type ConversationEvent,
-	type QueuedTurn,
-} from "./runtime-lanes.ts";
-import {
-	type AttemptOutcome,
-	type AttemptProgress,
-	type AttemptScope,
-	errorRail,
-	fencedRail,
-	journalFaultRail,
-	overflowRail,
-} from "./runtime-rails.ts";
+import { LaneRegistry } from "./runtime-lanes.ts";
+import type { ClaimedTurn, ConversationEvent, QueuedTurn } from "./runtime-lanes.ts";
+import { errorRail, fencedRail, journalFaultRail, overflowRail } from "./runtime-rails.ts";
+import type { AttemptOutcome, AttemptProgress, AttemptScope } from "./runtime-rails.ts";
 import type { System1Client } from "./system1.ts";
-import { admitTurn, type LiveWire } from "./turn/admission.ts";
-import { type CompactionSeam, runCompactJob } from "./turn/compact-job.ts";
+import { admitTurn } from "./turn/admission.ts";
+import type { LiveWire } from "./turn/admission.ts";
+import { runCompactJob } from "./turn/compact-job.ts";
+import type { CompactionSeam } from "./turn/compact-job.ts";
 import { makePrefixSummarizer } from "./turn/prefix-summary.ts";
 import {
 	persistableToolSet,
 	restoreToolSet,
 	storedModelOutputTools,
 	toToolSet,
-	type SDKToolSet,
 } from "./turn/ai-sdk-tools.ts";
+import type { SDKToolSet } from "./turn/ai-sdk-tools.ts";
 import { sinkDelivery } from "./turn/delivery.ts";
-import { pickEngine, type TurnEngine } from "./turn/engine.ts";
+import { pickEngine } from "./turn/engine.ts";
+import type { TurnEngine } from "./turn/engine.ts";
 import type { ModelStep } from "./turn/ai-sdk-step.ts";
-import { type LandedAttempt, landAttempt, submitTurnReview } from "./turn/finish.ts";
+import { landAttempt, submitTurnReview } from "./turn/finish.ts";
+import type { LandedAttempt } from "./turn/finish.ts";
 import { stepModelRef } from "./turn/model-ref.ts";
 import { compactTriggerTokens } from "./turn/compact-trigger.ts";
 import {
@@ -75,28 +73,21 @@ import {
 	failureFromStream,
 	overflowHoldable,
 	preemptArm,
-	type TurnRecovery,
 } from "./turn/overflow.ts";
+import type { TurnRecovery } from "./turn/overflow.ts";
 import type { RunOwnershipHooks } from "./turn/run-ownership.ts";
 import { openRunRecord } from "./turn/run-record.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { TurnState } from "./turn/state.ts";
-import { openStepRules, type PreemptArm, type StepRules } from "./turn/step-rules.ts";
-import {
-	claimMembers,
-	endLive,
-	type LiveChunks,
-	type LiveSubscriber,
-	liveElapsed,
-	openLive,
-} from "./turn/stream.ts";
+import { openStepRules } from "./turn/step-rules.ts";
+import type { PreemptArm, StepRules } from "./turn/step-rules.ts";
+import { claimMembers, endLive, liveElapsed, openLive } from "./turn/stream.ts";
+import type { LiveChunks, LiveSubscriber } from "./turn/stream.ts";
 import type { StreamOutcome } from "./turn/attempt-recorder.ts";
-import {
-	openToolAuthority,
-	type ToolAuthority,
-	type TurnToolMaker,
-} from "./turn/tool-authority.ts";
-import { buildModelView, type ViewContext } from "./turn/view.ts";
+import { openToolAuthority } from "./turn/tool-authority.ts";
+import type { ToolAuthority, TurnToolMaker } from "./turn/tool-authority.ts";
+import { buildModelView } from "./turn/view.ts";
+import type { ViewContext } from "./turn/view.ts";
 import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
 import { openSources } from "./sources.ts";

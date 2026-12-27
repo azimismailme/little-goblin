@@ -4,7 +4,8 @@ import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
 import type { SourceStore } from "../../sources.ts";
-import { SNIFF_HEAD, sniffImageBytes, type SniffedImage } from "../sniff.ts";
+import { SNIFF_HEAD, sniffImageBytes } from "../sniff.ts";
+import type { SniffedImage } from "../sniff.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 import { shellQuote } from "./truncate.ts";
 

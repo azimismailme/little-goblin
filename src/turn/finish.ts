@@ -8,13 +8,11 @@ import { localIso } from "../local-time.ts";
 import type { MemoryDocument } from "../memory/hindsight.ts";
 import {
 	buildRetentionDocument,
-	type MemoryEligibility,
 	MemoryRetentionTooLargeError,
-	type MemoryTurnDeps,
 	messageText,
-	type RetentionSource,
 	retentionSourceFrom,
 } from "../memory/mod.ts";
+import type { MemoryEligibility, MemoryTurnDeps, RetentionSource } from "../memory/mod.ts";
 import type {
 	CompletedTurn,
 	PriorTurnContext,
@@ -23,7 +21,8 @@ import type {
 import { Reviewer } from "../reviewer.ts";
 import type { ForcedKind } from "./state.ts";
 import type { DisplaySink } from "./attempt-recorder.ts";
-import { emitChunk, type LiveChunks, type WireMember } from "./stream.ts";
+import { emitChunk } from "./stream.ts";
+import type { LiveChunks, WireMember } from "./stream.ts";
 import type { SourceStore } from "../sources.ts";
 
 const DEFIANCE_NOTE: Record<ForcedKind, string> = {

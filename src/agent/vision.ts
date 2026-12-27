@@ -10,15 +10,18 @@
 // Mechanism ported from pi's vision extension
 // (agent-extensions/pi-packages/bermudis-pi-goodies/vision-core.ts).
 
-import { type LanguageModel, streamText } from "ai";
+import { streamText } from "ai";
+import type { LanguageModel } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import type { AuthStore } from "../auth.ts";
 import type { CacheObservation } from "../cache-observation.ts";
 import type { ConfigRef } from "../config.ts";
-import { type Config, splitModelRef } from "../config-schema.ts";
+import { splitModelRef } from "../config-schema.ts";
+import type { Config } from "../config-schema.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { log } from "../log.ts";
-import { after, type Timer } from "../timing.ts";
+import { after } from "../timing.ts";
+import type { Timer } from "../timing.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { modelCallMaxRetries } from "./onemin.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";

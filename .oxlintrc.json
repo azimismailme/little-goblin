@@ -146,7 +146,6 @@
 				"typescript/no-non-null-assertion": "off",
 				"typescript/only-throw-error": "off",
 				"typescript/consistent-type-imports": "off",
-				"import/consistent-type-specifier-style": "off",
 				"typescript/no-unnecessary-type-assertion": "off"
 			}
 		}

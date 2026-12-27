@@ -9,7 +9,8 @@ import type { SinkDelivery } from "./delivery.ts";
 import { buildRetryGuard } from "./retry-guard.ts";
 import type { RunOwnershipHooks } from "./run-ownership.ts";
 import { fenceTools } from "./tool-fence.ts";
-import { publicLookupRefusalHint, type PublicLookupHintState } from "../agent/tools/public-lookup.ts";
+import { publicLookupRefusalHint } from "../agent/tools/public-lookup.ts";
+import type { PublicLookupHintState } from "../agent/tools/public-lookup.ts";
 import type { ToolPolicy } from "../agent/tool-policy.ts";
 import type { SourceStore } from "../sources.ts";
 

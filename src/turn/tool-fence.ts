@@ -1,10 +1,14 @@
 
-import { isHosted, type ToolCallContext, type Tools } from "../tool.ts";
-import { bindScriptDispatch, type ToolDispatch } from "../agent/tools/script.ts";
+import { isHosted } from "../tool.ts";
+import type { ToolCallContext, Tools } from "../tool.ts";
+import { bindScriptDispatch } from "../agent/tools/script.ts";
+import type { ToolDispatch } from "../agent/tools/script.ts";
 import { bindCommandDispatch } from "../agent/tools/goblin-channel.ts";
 import { log } from "../log.ts";
-import { classifyRetry, type RetryGuard } from "./retry-guard.ts";
-import { replayKey, type TurnJournal } from "../turn-journal.ts";
+import { classifyRetry } from "./retry-guard.ts";
+import type { RetryGuard } from "./retry-guard.ts";
+import { replayKey } from "../turn-journal.ts";
+import type { TurnJournal } from "../turn-journal.ts";
 import { policyOf as defaultPolicyOf, PUBLIC_TOOL_NAMES } from "../agent/tool-policy.ts";
 import type { ToolPolicy, ToolRule } from "../agent/tool-policy.ts";
 import type { SourceStore } from "../sources.ts";

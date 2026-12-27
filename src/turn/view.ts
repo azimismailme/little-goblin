@@ -1,31 +1,21 @@
-import { convertToModelMessages, type ToolSet } from "ai";
+import { convertToModelMessages } from "ai";
+import type { ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { toToolSet } from "./ai-sdk-tools.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
-import {
-	INLINE_ITEM_MAX_BYTES,
-	type MediaPosition,
-	materializeAttachments,
-} from "../agent/attachments.ts";
+import { INLINE_ITEM_MAX_BYTES, materializeAttachments } from "../agent/attachments.ts";
+import type { MediaPosition } from "../agent/attachments.ts";
 import { log } from "../log.ts";
 import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
-import {
-	messageText,
-	MISSING_MEMORY_SOURCE_ID,
-	type RecallContext,
-	withMemoryBlocks,
-} from "../memory/mod.ts";
+import { messageText, MISSING_MEMORY_SOURCE_ID, withMemoryBlocks } from "../memory/mod.ts";
+import type { RecallContext } from "../memory/mod.ts";
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "../message-context.ts";
 import { NOTE_PART, noteFence, notePartDataSchema, noteSourceBytes } from "../notes.ts";
 import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
 import { ASK_DISMISSALS_PART, askDismissalsDataSchema } from "../ask-dismissals.ts";
-import {
-	SKILL_PART,
-	isTempSkillRef,
-	skillPartDataSchema,
-	type SkillRef,
-} from "../skill-part.ts";
+import { SKILL_PART, isTempSkillRef, skillPartDataSchema } from "../skill-part.ts";
+import type { SkillRef } from "../skill-part.ts";
 import {
 	ADDITIONAL_TOOLS_PREFIX,
 	INCREMENTAL_TOOLS_NOTICE,
@@ -33,15 +23,10 @@ import {
 	foldDeclarations,
 	storedToolChanges,
 	toolRemovalNotice,
-	type ToolChange,
-	type ToolDeclaration,
 } from "../agent/tool-declarations.ts";
-import {
-	INSERTS_PART,
-	storedTurnInserts,
-	type TurnInsert,
-	type TurnInsertItem,
-} from "../agent/turn-inserts.ts";
+import type { ToolChange, ToolDeclaration } from "../agent/tool-declarations.ts";
+import { INSERTS_PART, storedTurnInserts } from "../agent/turn-inserts.ts";
+import type { TurnInsert, TurnInsertItem } from "../agent/turn-inserts.ts";
 import { compactionSummaryId, isMachineryMessage } from "../tags.ts";
 import {
 	HANDOVER_PART,

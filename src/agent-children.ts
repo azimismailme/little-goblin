@@ -7,19 +7,22 @@
 
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { LITTLE_GOBLIN_BOT_ID, type BotStore } from "./bots.ts";
+import { LITTLE_GOBLIN_BOT_ID } from "./bots.ts";
+import type { BotStore } from "./bots.ts";
 import type { ThinkingLevel } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { composeTurnSinks } from "./app-media.ts";
-import { PUBLIC_CHILD_TYPE, type AgentType } from "./agent-types.ts";
+import { PUBLIC_CHILD_TYPE } from "./agent-types.ts";
+import type { AgentType } from "./agent-types.ts";
 import { PUBLIC_TOOL_NAMES } from "./agent/tool-policy.ts";
 import type { Desktops } from "./desktops.ts";
 import type { LeaseHolder } from "./desktops-store.ts";
 import { log } from "./log.ts";
 import { BoundaryError } from "./boundary-error.ts";
 import { messageText } from "./memory/mod.ts";
-import { userMessage, type Runtime } from "./runtime.ts";
+import { userMessage } from "./runtime.ts";
+import type { Runtime } from "./runtime.ts";
 import { agentNoticeTag } from "./tags.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import type { DevelopmentInput } from "./wake-store.ts";
