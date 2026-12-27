@@ -411,6 +411,7 @@ export function openStore(dbPath: string): ConversationStore {
 		return {
 			id,
 			...storedSettings(row),
+			memoryExcluded: row.memory_excluded !== 0,
 			title: row.title === null ? null : flatLine(row.title) || null,
 			createdAt: row.created_at,
 			updatedAt: last?.created_at ?? row.created_at,
@@ -716,6 +717,7 @@ export function openStore(dbPath: string): ConversationStore {
 				out.push({
 					id: r.id,
 					...storedSettings(r),
+					memoryExcluded: r.memory_excluded !== 0,
 					// Titles flatten too; reduced to nothing, they fall through
 					// to the preview.
 					title: r.title === null ? null : flatLine(r.title) || null,
