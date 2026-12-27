@@ -22,6 +22,8 @@ export interface BellDeps {
 
 const HEAD_LIMIT = 200;
 const ERROR_HEAD_LIMIT = 120;
+const PRIVATE_ANSWER = "A private chat has an answer.";
+const PRIVATE_FAILURE = "A turn failed in a private chat.";
 
 const pingedResponses = new Set<string>();
 const PINGED_CAP = 500;
@@ -54,6 +56,7 @@ export function makeBellSink(
 			const live = deps.store.get(conv.id);
 			const title =
 				live === null ? "app conversation" : (live.title ?? conv.title ?? "app conversation");
+			const offRecord = conv.memoryExcluded || live?.memoryExcluded === true;
 			let ping: string;
 			let pingKey: string | undefined;
 			if (done.kind === "completed") {
@@ -79,9 +82,11 @@ export function makeBellSink(
 					const oldest = pingedResponses.values().next().value;
 					if (oldest !== undefined) pingedResponses.delete(oldest);
 				}
-				ping = `${title}: ${headCut(flatLine(text), HEAD_LIMIT)}`;
+				ping = offRecord ? PRIVATE_ANSWER : `${title}: ${headCut(flatLine(text), HEAD_LIMIT)}`;
 			} else {
-				ping = `${title}: the turn failed — ${headCut(done.message, ERROR_HEAD_LIMIT)}`;
+				ping = offRecord
+					? PRIVATE_FAILURE
+					: `${title}: the turn failed — ${headCut(done.message, ERROR_HEAD_LIMIT)}`;
 			}
 			const publicUrl = deps.publicUrl();
 			let delivered = false;
