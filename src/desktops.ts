@@ -8,15 +8,14 @@ import { paths, ensureDir } from "./home-layout.ts";
 import { durableWriteBytes } from "./durable.ts";
 import { log } from "./log.ts";
 import { localTime } from "./local-time.ts";
-import { after } from "./timing.ts";
 import type { Podman, PodmanStream } from "./podman.ts";
 import { LEASE_TTL_MS, holderId, holderLabel, leaseHeldBy, leaseLive, rowHolderLabel } from './desktops-store.ts';
 import type { DesktopRow, DesktopStore, LeaseHolder } from './desktops-store.ts';
-import { CUA_TOOLS, DESKTOP_USER, EXEC_OPTS, FOREGROUND_TOOLS, SESSION_ENV, SESSION_SOCKET, launchUrlOk, listWindowsSchema, liveViewArgv } from './desktops-cua.ts';
+import { CUA_TOOLS, DESKTOP_USER, EXEC_OPTS, FOREGROUND_TOOLS, SESSION_ENV, launchUrlOk, listWindowsSchema, liveViewArgv } from './desktops-cua.ts';
 import type { DesktopAction, LiveViewMode } from './desktops-cua.ts';
 import { makeReaper } from "./desktops-reap.ts";
 import { makeReconciler } from "./desktops-reconcile.ts";
-import { isObject } from "./narrow.ts";
+import { makeGuestSession, retireObservation } from "./desktops-session.ts";
 import { launchBrowserTarget } from "./browser-channel.ts";
 import type { BrowserChannel, RequestBound } from "./browser-channel.ts";
 
@@ -67,24 +66,6 @@ function refuse(
 	return new DesktopLeaseError(reason, cause === undefined ? undefined : { cause });
 }
 
-// Key-order-canonical — the identical-action check ignores caller
-// key order.
-function stableJson(v: unknown): string {
-	if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
-	if (isObject(v)) {
-		const o = v;
-		return `{${Object.keys(o)
-			.sort()
-			.map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)
-			.join(",")}}`;
-	}
-	return JSON.stringify(v);
-}
-
-function sha256Hex(data: Uint8Array | string): string {
-	return new Bun.CryptoHasher("sha256").update(data).digest("hex");
-}
-
 export interface DesktopsDeps {
 	podman: Podman;
 	store: DesktopStore;
@@ -106,17 +87,17 @@ export interface DesktopOpOpts {
 }
 
 export interface Desktops {
-	allocate(name: string, opts?: { image?: string }): Promise<{ row: DesktopRow; note?: string }>;
+	allocate(name: string, opts?: { image?: string } & DesktopOpOpts): Promise<{ row: DesktopRow; note?: string }>;
 	list(): DesktopRow[];
 	get(name: string): DesktopRow | null;
 	/** The reconcile's lifecycle note rides the return, never the row. */
-	claim(name: string, holder: LeaseHolder): Promise<DesktopRow & { note?: string }>;
-	release(name: string, holder: LeaseHolder): Promise<void>;
-	handoff(name: string, from: LeaseHolder, to: LeaseHolder): Promise<void>;
+	claim(name: string, holder: LeaseHolder, opts?: DesktopOpOpts): Promise<DesktopRow & { note?: string }>;
+	release(name: string, holder: LeaseHolder, opts?: DesktopOpOpts): Promise<void>;
+	handoff(name: string, from: LeaseHolder, to: LeaseHolder, opts?: DesktopOpOpts): Promise<void>;
 	takeControl(name: string, now?: number): Promise<DesktopRow & { note?: string }>;
 	renewControl(name: string, now?: number): Promise<void>;
 	openLiveView(name: string, mode: LiveViewMode, now?: number): Promise<PodmanStream>;
-	reserve(name: string, reserved: boolean): Promise<void>;
+	reserve(name: string, reserved: boolean, opts?: DesktopOpOpts): Promise<void>;
 	setNetwork(name: string, enabled: boolean, opts?: DesktopOpOpts): Promise<void>;
 	destroy(name: string, by: LeaseHolder, opts?: DesktopOpOpts): Promise<void>;
 	screenshot(name: string): Promise<{ id: string; path: string; bytes: Uint8Array; note?: string }>;
@@ -129,6 +110,7 @@ export interface Desktops {
 		holder: LeaseHolder,
 		obsId: string,
 		action: DesktopAction,
+		opts?: DesktopOpOpts,
 	): Promise<{ result: unknown; note?: string }>;
 	/** The caller owns the source's provenance; no lease needed. */
 	cpIn(
@@ -175,7 +157,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		return run;
 	}
 
-	const { requireOurs, freshRow, applyNetwork, createContainer, ensureLocked } = makeReconciler({
+	const { requireOurs, neverMade, heldNames, freshRow, applyNetwork, createContainer, ensureLocked } = makeReconciler({
 		podman,
 		store,
 		networkName,
@@ -200,75 +182,12 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		namePattern: NAME_RE,
 	});
 
-	// cua-driver tokens are session-scoped — every call carries the
-	// desktop name as its session.
-	async function cuaCall(
-		container: string,
-		tool: string,
-		args: Record<string, unknown>,
-		name: string,
-	): Promise<unknown> {
-		const payload = { ...args, session: name };
-		const stream = podman.execStream(
-			container,
-			["cua-driver", "call", tool, "--socket", SESSION_SOCKET],
-			{ ...EXEC_OPTS, user: DESKTOP_USER, env: SESSION_ENV, workdir: "/run/desk" },
-		);
-		if (!stream.write(new TextEncoder().encode(JSON.stringify(payload)))) {
-			stream.kill();
-			throw new DesktopError(`cua-driver ${tool} stdin closed on desktop ${name}`);
-		}
-		stream.endInput();
-		const chunks: Uint8Array[] = [];
-		const timeout = after(deps.driverTimeoutMs ?? EXEC_OPTS.timeoutMs, "desktop driver stdin exec", () => stream.kill());
-		try {
-			for await (const chunk of stream.stdout) chunks.push(chunk);
-			const exit = await stream.exited;
-			if (exit.exitCode === null) {
-				throw new DesktopError(
-					`cua-driver ${tool} timed out on desktop ${name}`,
-					undefined,
-					"transient",
-				);
-			}
-			const output = new TextDecoder().decode(Buffer.concat(chunks));
-			if (exit.exitCode !== 0) {
-				const diag = (exit.stderr.trim() || output.trim()).slice(0, 300);
-				throw new DesktopError(
-					`cua-driver ${tool} failed on desktop ${name} (exit ${exit.exitCode}): ${diag}`,
-					undefined,
-					"fatal",
-				);
-			}
-			try {
-				return JSON.parse(output);
-			} catch {
-				throw new DesktopError(
-					`cua-driver ${tool} returned unparseable output on desktop ${name}: ${output.slice(0, 300)}`,
-				);
-			}
-		} finally {
-			timeout.cancel();
-		}
-	}
-
-	// The uuid keeps an obs id unique across a same-ms
-	// destroy/re-allocate (createdAt and shotSeq both reset). bootGen
-	// was reconciled earlier in this lane call — never mint a frame
-	// onto an unrecorded generation.
-	function mintObservation(row: DesktopRow, hash: string, uuid: string): string {
-		row.shotSeq += 1;
-		row.lastObsId = `${row.name}:${row.shotSeq}:${uuid}`;
-		row.lastObsUsed = false;
-		row.lastObsHash = hash;
-		row.lastUsedAt = Date.now();
-		store.put(row);
-		return row.lastObsId;
-	}
+	const session = makeGuestSession({ podman, store, driverTimeoutMs: deps.driverTimeoutMs, DesktopError });
 
 	return {
 		close: () => store.close(),
 		async allocate(name, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "allocate");
 			if (opts?.image !== undefined && !imageRefSchema.safeParse(opts.image).success) {
 				throw refuse(
@@ -277,13 +196,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					`invalid desktop image ${JSON.stringify(opts.image)} — not a valid image ref`,
 				);
 			}
+			const absent = store.unfinished().length === 0 ? new Set<string>() : await neverMade();
 			// Synchronous check-and-add — no interleave between has
 			// and add.
 			if (pendingAllocs.has(name)) {
 				throw refuse(name, "allocate", `desktop ${name} is already being allocated`);
 			}
-			const held = new Set(store.list().map((r) => r.name));
-			for (const pending of pendingAllocs) held.add(pending);
+			const held = heldNames(absent);
 			const max = cfg().max;
 			if (!held.has(name) && held.size >= max) {
 				throw refuse(
@@ -295,11 +214,19 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			pendingAllocs.add(name);
 			try {
 				return await lane(name, async () => {
-					if (store.get(name) !== null) {
+					opts?.abortSignal?.throwIfAborted();
+					const known = store.get(name);
+					if (known !== null && known.creating !== true) {
 						throw refuse(name, "allocate", `desktop ${name} already exists`);
 					}
 					const container = containerNameForDesktop(name);
 					const ins = await podman.inspect(container);
+					opts?.abortSignal?.throwIfAborted();
+					if (ins.state !== "missing" && known !== null) {
+						const { row } = await ensureLocked(name, opts?.abortSignal);
+						log.info("desktop creation finished", { desktop: name, container });
+						return { row, note: "finished creating the desktop (network off)" };
+					}
 					if (ins.state !== "missing") {
 						requireOurs(name, ins);
 						const adopted = freshRow(name, {
@@ -315,8 +242,9 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						};
 					}
 					const image = opts?.image ?? cfg().image;
-					await createContainer(name, image, false);
 					const row = freshRow(name, { image, network: false });
+					store.put({ ...row, creating: true });
+					await createContainer(name, image, false, opts?.abortSignal);
 					store.put(row);
 					log.info("desktop created", { desktop: name, container, image });
 					return { row, note: "created a new desktop (network off)" };
@@ -331,13 +259,16 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		},
 
 		get(name) {
-			return store.get(name);
+			const row = store.get(name);
+			return row?.creating === true ? null : row;
 		},
 
-		async claim(name, holder) {
+		async claim(name, holder, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "claim");
 			return await lane(name, async () => {
-				const ready = await ensureLocked(name);
+				const ready = await ensureLocked(name, opts?.abortSignal);
+				opts?.abortSignal?.throwIfAborted();
 				const row = ready.row;
 				const now = Date.now();
 				if (leaseLive(row, now) && !leaseHeldBy(row, holder, now)) {
@@ -356,6 +287,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					} catch (err) {
 						throw refuse(name, "claim", err instanceof Error ? err.message : "desktop claim refused", holder, err);
 					}
+					opts?.abortSignal?.throwIfAborted();
 				}
 				const transition =
 					row.leaseKind === null
@@ -363,7 +295,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						: leaseHeldBy(row, holder, now)
 							? "renew"
 							: "expired-claim";
-				if (row.leaseKind === "operator" && holder.kind !== "operator") row.lastObsUsed = true;
+				if (row.leaseKind === "operator" && holder.kind !== "operator") retireObservation(row);
 				row.leaseKind = holder.kind;
 				row.leaseId = holderId(holder);
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
@@ -381,9 +313,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		// Same sweep-then-lane order as claim/act — a row read outside
 		// the lane loses updates to an in-flight act; skipping the
 		// sweep would cut in line ahead of it.
-		async release(name, holder) {
+		async release(name, holder, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "release");
 			await lane(name, async () => {
+				opts?.abortSignal?.throwIfAborted();
 				const row = store.get(name);
 				if (row === null) {
 					throw refuse(name, "release", `no desktop named ${name}`, holder);
@@ -399,7 +333,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						holder,
 					);
 				}
-				if (holder.kind === "operator") row.lastObsUsed = true;
+				if (holder.kind === "operator") retireObservation(row);
 				row.leaseKind = null;
 				row.leaseId = null;
 				row.leaseExpiresAt = null;
@@ -409,9 +343,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			});
 		},
 
-		async handoff(name, from, to) {
+		async handoff(name, from, to, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "handoff");
 			await lane(name, async () => {
+				opts?.abortSignal?.throwIfAborted();
 				const row = store.get(name);
 				if (row === null) {
 					throw refuse(name, "handoff", `no desktop named ${name}`, from);
@@ -454,7 +390,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				row.leaseKind = "operator";
 				row.leaseId = holderId(OPERATOR);
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
-				row.lastObsUsed = true;
+				retireObservation(row);
 				row.lastUsedAt = now;
 				store.put(row);
 				log.info("desktop lease", {
@@ -503,11 +439,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			});
 		},
 
-		async reserve(name, reserved) {
+		async reserve(name, reserved, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "reserve");
 			await lane(name, async () => {
+				opts?.abortSignal?.throwIfAborted();
 				const row = store.get(name);
-				if (row === null) {
+				if (row === null || row.creating === true) {
 					throw refuse(name, "reserve", `no desktop named ${name}`);
 				}
 				row.reserved = reserved;
@@ -562,7 +500,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				// Both absent = never a desktop — a false success on
 				// the destructive verb is worse than a refusal. A
 				// row/container skew is what destroy reconciles.
-				if (row === null && ins.state === "missing") {
+				if ((row === null || row.creating === true) && ins.state === "missing") {
 					throw refuse(name, "destroy", `no desktop named ${name}`, by);
 				}
 				if (ins.state !== "missing") {
@@ -635,7 +573,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				const uuid = randomUUID();
 				const path = join(dir, `${ready.row.createdAt}-${ready.row.shotSeq + 1}-${uuid}.png`);
 				durableWriteBytes(path, bytes);
-				const obsId = mintObservation(ready.row, sha256Hex(bytes), uuid);
+				const obsId = session.mintFrame(ready.row, bytes, uuid);
 				log.info("desktop screenshot", { desktop: name, observation: obsId, path });
 				return {
 					id: obsId,
@@ -653,7 +591,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				let pid = opts?.pid;
 				if (pid === undefined) {
 					const parsed = listWindowsSchema.safeParse(
-						await cuaCall(ready.container, "list_windows", {}, name),
+						await session.cuaCall(ready.container, "list_windows", {}, name),
 					);
 					if (!parsed.success) {
 						throw refuse(
@@ -677,18 +615,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					}
 					pid = win.pid;
 				}
-				const state = await cuaCall(
+				const state = await session.cuaCall(
 					ready.container,
 					"get_window_state",
 					{ pid, ...(opts?.windowId !== undefined ? { window_id: opts.windowId } : {}) },
 					name,
 				);
-				const shot =
-					typeof state === "object" && state !== null && "screenshot" in state
-						? (state as { screenshot?: unknown }).screenshot
-						: undefined;
-				const hash = typeof shot === "string" ? sha256Hex(shot) : sha256Hex(stableJson(state));
-				const obsId = mintObservation(ready.row, hash, randomUUID());
+				const obsId = session.mintState(ready.row, state);
 				log.info("desktop inspect", { desktop: name, observation: obsId, pid });
 				return {
 					id: obsId,
@@ -698,11 +631,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			});
 		},
 
-		async act(name, holder, obsId, action) {
+		async act(name, holder, obsId, action, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "act");
 			return await lane(name, async () => {
 				const t0 = Date.now();
-				const ready = await ensureLocked(name);
+				const ready = await ensureLocked(name, opts?.abortSignal);
+				opts?.abortSignal?.throwIfAborted();
 				const row = ready.row;
 				const now = Date.now();
 				if (!leaseHeldBy(row, holder, now)) {
@@ -716,23 +651,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						holder,
 					);
 				}
-				if (obsId !== row.lastObsId || row.lastObsUsed) {
-					throw refuse(
-						name,
-						"act",
-						`observation ${obsId} is stale on desktop ${name} — take a fresh screenshot first`,
-						holder,
-					);
-				}
-				const sig = stableJson(action);
-				if (sig === row.lastActSig && row.lastObsHash === row.lastActFrameHash) {
-					throw refuse(
-						name,
-						"act",
-						`identical action against an unchanged screen on ${name} — it already ran here and the screen did not change; try a different action`,
-						holder,
-					);
-				}
+				const problem = session.bindProblem(row, obsId, action);
+				if (problem !== null) throw refuse(name, "act", problem, holder);
 				if (action.kind === "launch" && action.url !== undefined && !launchUrlOk(action.url)) {
 					throw refuse(
 						name,
@@ -754,17 +674,18 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				// Consume the observation and renew the lease BEFORE
 				// dispatch — a failed or timed-out call still burns
 				// the frame it was bound to.
+				const unused = { ...row };
+				let inputSent = false;
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
-				row.lastObsUsed = true;
-				row.lastActSig = sig;
-				row.lastActFrameHash = row.lastObsHash;
-				row.lastUsedAt = now;
-				store.put(row);
+				session.consume(row, action, now);
 				let result: unknown;
 				try {
 					if (action.kind === "launch") {
 						if (action.app === "chromium") {
-							await launchBrowserTarget(ready.container, action.url, deps.browserChannel, deps.heldBrowser?.(name));
+							await launchBrowserTarget(ready.container, action.url, deps.browserChannel, deps.heldBrowser?.(name), {
+								abortSignal: opts?.abortSignal,
+								onInput: () => { inputSent = true; },
+							});
 						}
 						result = { launched: action.app };
 					} else {
@@ -772,9 +693,14 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						if (FOREGROUND_TOOLS.has(action.tool) && args.delivery_mode === undefined) {
 							args.delivery_mode = "foreground";
 						}
-						result = await cuaCall(ready.container, action.tool, args, name);
+						result = await session.cuaCall(ready.container, action.tool, args, name);
 					}
 				} catch (err) {
+					if (!inputSent && opts?.abortSignal?.aborted === true && err === opts.abortSignal.reason) {
+						store.put(unused);
+						log.info("desktop act cancelled before input", { desktop: name, holder: holderLabel(holder), obs: obsId });
+						throw err;
+					}
 					log.warn("desktop act failed", err, {
 						desktop: name,
 						holder: holderLabel(holder),
@@ -782,8 +708,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						action: action.kind === "cua" ? `cua:${action.tool}` : `launch:${action.app}`,
 						ms: Date.now() - t0,
 					});
-					const current = store.get(name);
-					if (current !== null) store.put({ ...current, lastActSig: null, lastActFrameHash: null });
+					session.forgetAction(name);
+					if (opts?.abortSignal?.aborted === true && err === opts.abortSignal.reason) throw err;
 					throw new DesktopError(
 						`${err instanceof Error ? err.message : String(err)} — the action may have partially run on ${name}; take a fresh screenshot before retrying`,
 						{ cause: err },

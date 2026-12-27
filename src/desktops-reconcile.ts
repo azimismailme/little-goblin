@@ -1,6 +1,7 @@
 import type { DesktopsConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
 import type { ContainerInspect, Podman } from "./podman.ts";
+import { NO_OBSERVATION, clearObservation } from "./desktops-session.ts";
 import type { DesktopRow, DesktopStore, LeaseHolder } from "./desktops-store.ts";
 
 // Container reconciliation moved from makeDesktops (#461). Parent-owned
@@ -31,6 +32,8 @@ export interface EnsureResult {
 
 export function makeReconciler(ctx: ReconcilerCtx): {
 	requireOurs: (name: string, ins: ContainerInspect) => void;
+	neverMade: () => Promise<Set<string>>;
+	heldNames: (absent: Set<string>) => Set<string>;
 	freshRow: (name: string, ins: { image: string; network: boolean; startedAt?: string }) => DesktopRow;
 	applyNetwork: (name: string, want: boolean, signal?: AbortSignal) => Promise<void>;
 	createContainer: (
@@ -54,6 +57,20 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 		}
 	}
 
+	async function neverMade(): Promise<Set<string>> {
+		const absent = new Set<string>();
+		for (const row of store.unfinished()) {
+			if ((await podman.inspect(row.container)).state === "missing") absent.add(row.name);
+		}
+		return absent;
+	}
+
+	function heldNames(absent: Set<string>): Set<string> {
+		const held = new Set([...store.list(), ...store.unfinished().filter((r) => !absent.has(r.name))].map((r) => r.name));
+		for (const pending of ctx.pendingAllocs) held.add(pending);
+		return held;
+	}
+
 	function freshRow(
 		name: string,
 		ins: { image: string; network: boolean; startedAt?: string },
@@ -68,11 +85,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 			leaseKind: null,
 			leaseId: null,
 			leaseExpiresAt: null,
-			lastObsId: null,
-			lastObsUsed: false,
-			lastObsHash: null,
-			lastActSig: null,
-			lastActFrameHash: null,
+			...NO_OBSERVATION,
 			bootGen: ins.startedAt ?? null,
 			shotSeq: 0,
 			createdAt: now,
@@ -89,11 +102,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 			const row = store.get(name);
 			if (row !== null) {
 				row.network = false;
-				row.lastObsId = null;
-				row.lastObsUsed = false;
-				row.lastObsHash = null;
-				row.lastActSig = null;
-				row.lastActFrameHash = null;
+				clearObservation(row);
 				row.leaseKind = null;
 				row.leaseId = null;
 				row.leaseExpiresAt = null;
@@ -116,10 +125,11 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 					rmErr,
 				);
 			}
+			if (row?.creating === true) store.delete(name);
 			throw ctx.refuse(
 				name,
 				"network",
-				row === null
+				row === null || row.creating === true
 					? `desktop ${name} ${why} — the container was removed`
 					: `desktop ${name} ${why} — the container was removed; the next call recreates it with the network off`,
 				undefined,
@@ -229,8 +239,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 				// cap like allocate — a lost database must not re-grow
 				// the pool past max.
 				const max = ctx.cfg().max;
-				const held = new Set(store.list().map((r) => r.name));
-				for (const pending of ctx.pendingAllocs) held.add(pending);
+				const held = heldNames(await neverMade());
 				if (!held.has(name) && held.size >= max) {
 					throw ctx.refuse(
 						name,
@@ -275,11 +284,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 				// failed start must not leave a dead obs id live.
 				// Network re-applies from the row's intent, not inspect.
 				if (row.lastObsId !== null) {
-					row.lastObsId = null;
-					row.lastObsUsed = false;
-					row.lastObsHash = null;
-					row.lastActSig = null;
-					row.lastActFrameHash = null;
+					clearObservation(row);
 					store.put(row);
 					log.info("desktop observation invalidated — restart pending", {
 						desktop: name,
@@ -293,6 +298,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 				// cancellation.
 				await applyNetwork(name, row.network);
 				row.bootGen = (await podman.inspect(container)).startedAt;
+				row.creating = false;
 				row.lastUsedAt = now;
 				store.put(row);
 				log.info("desktop restarted", { desktop: name, container });
@@ -309,11 +315,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 			// previous boot; invalidate before any input binds.
 			if (row.bootGen !== ins.startedAt) {
 				if (row.lastObsId !== null) {
-					row.lastObsId = null;
-					row.lastObsUsed = false;
-					row.lastObsHash = null;
-					row.lastActSig = null;
-					row.lastActFrameHash = null;
+					clearObservation(row);
 					log.info("desktop observation invalidated — container rebooted out of band", {
 						desktop: name,
 						container,
@@ -323,11 +325,12 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 				store.put(row);
 			}
 			await applyNetwork(name, row.network, signal);
+			row.creating = false;
 			row.lastUsedAt = now;
 			store.put(row);
 			return { row, container };
 		}
-		if (row !== null) {
+		if (row !== null && row.creating !== true) {
 			// Missing with a row: recreate. Lease and obs state die with
 			// the container; the reserved pin and shotSeq survive — the
 			// sequence keeps pre-loss obs ids and audit names dead.
@@ -351,5 +354,5 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 		throw ctx.refuse(name, "ensure", `no desktop named ${name} — allocate it first`);
 	}
 
-	return { requireOurs, freshRow, applyNetwork, createContainer, ensureLocked };
+	return { requireOurs, neverMade, heldNames, freshRow, applyNetwork, createContainer, ensureLocked };
 }

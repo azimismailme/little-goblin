@@ -4,10 +4,12 @@ import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
 import { isObject } from "./narrow.ts";
 import type { MailHit } from "./mail.ts";
+import { programBotId } from "./program-owner.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
 import { wakeFreshRun, wakeTarget, type WakeDeps } from "./wake.ts";
 import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } from "./programs.ts";
+import { programChatOnRecord } from "./program-alerts.ts";
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
@@ -364,6 +366,14 @@ export async function fireMail(
 		});
 		return;
 	}
+	if (telegramAddressOf(program.target) !== null && deps.delivery === undefined) {
+		log.info("mail fire held — telegram channel unavailable, nothing scored", {
+			program: program.id,
+			name: program.name,
+			matches: hits.length,
+		});
+		return;
+	}
 	// The whole event is what the model sees — one call scores it all.
 	// Fail-open: a gate outage annotates unavailable, never holds fire.
 	const event = await scoredMailEvent(deps.checkMail, formatMailEvent(hits));
@@ -495,13 +505,14 @@ function freshRunChat(
 		deps.store.setMeta(conv.id, {
 			title: `${program.name} · ${formatArrival(scheduledFor).slice(0, 16).replace(" ", "T")}`,
 			titleImplicit: false,
+			memoryExcluded: !programChatOnRecord(deps.store.db, program.target),
 			...(pinned === null
 				? {}
 				: { model: pinned.model, thinking: pinned.thinking, persona: pinned.persona }),
 		});
 		if (pinned !== null) {
-			const membership = deps.store.bots.membership(pinned.id);
-			if (membership !== null) deps.store.bots.attachSideChat(conv.id, membership.botId);
+			const botId = programBotId(deps.store, program.target);
+			if (botId !== null) deps.store.bots.attachSideChat(conv.id, botId);
 		}
 		return conv;
 	})();
