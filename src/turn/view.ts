@@ -1,7 +1,6 @@
 import { convertToModelMessages, type ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { toToolSet } from "./ai-sdk-tools.ts";
-import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
 import {
@@ -10,6 +9,7 @@ import {
 	materializeAttachments,
 } from "../agent/attachments.ts";
 import { log } from "../log.ts";
+import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
 import {
 	messageText,
@@ -331,9 +331,9 @@ export async function buildModelView(
 		prior: RecallContext[];
 		current: RecallContext | null;
 		partial: Message | null;
-		partialResumes?: boolean;
 		partialInsertLimit?: number;
 		summarySeq: number | null;
+		partialResumes?: boolean;
 		ownedSeqs?: readonly number[] | ReadonlySet<number>;
 		assertAuthority(): void;
 	},
