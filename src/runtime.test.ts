@@ -4673,89 +4673,6 @@ describe("steering", () => {
 		r.store.close();
 	});
 
-	test("toolsInInput steer replay keeps the old request prefix across a tool-description edit", async () => {
-		const gate = deferred<void>();
-		const script = sdkScript();
-		script.script(
-			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
-			{ kind: "reply", parts: [{ type: "text", text: "adjusted" }] },
-			{ kind: "reply", parts: [{ type: "text", text: "continued" }] },
-		);
-		let description = "probe v1";
-		const r = rig({
-			script,
-			step: { toolsInInput: true },
-			makeTools: () => ({
-				probe: defineTool({
-					description,
-					input: z.object({}),
-					execute: async () => {
-						await gate.promise;
-						return "ok";
-					},
-				}),
-			}),
-		});
-		try {
-			const first = submit(r, "start");
-			await first.firstToolCall;
-			const steer = submit(r, "pivot");
-			gate.resolve();
-			expect(await first.done).toEqual({ kind: "completed" });
-			expect(await steer.done).toEqual({ kind: "completed" });
-			description = "probe v2";
-			const next = submit(r, "continue");
-			expect(await next.done).toEqual({ kind: "completed" });
-			await drain(r);
-			const prompts = script.callOptions().map(
-				(options) => (JSON.parse(options) as { prompt: unknown[] }).prompt,
-			);
-			expect(JSON.stringify(prompts[2]!.slice(0, prompts[1]!.length))).toBe(
-				JSON.stringify(prompts[1]),
-			);
-		} finally {
-			gate.resolve();
-			await r.runtime.shutdown();
-			r.store.close();
-		}
-	});
-
-	test("a context note keeps the previous turn's last request as the next prefix", async () => {
-		const script = sdkScript();
-		script.script(
-			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
-			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
-			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
-		);
-		const r = rig({
-			script,
-			step: { contextWindow: 256_000 },
-			tools: {
-				probe: defineTool({
-					description: "probe",
-					input: z.object({}),
-					execute: async () => "ok",
-				}),
-			},
-		});
-		try {
-			const first = submit(r, "start");
-			expect(await first.done).toEqual({ kind: "completed" });
-			await drain(r);
-			const next = submit(r, "continue");
-			expect(await next.done).toEqual({ kind: "completed" });
-			await drain(r);
-			const requests = script.callOptions().map(
-				(options) => JSON.parse(options) as { prompt: unknown[] },
-			);
-			const last = requests[1]!.prompt;
-			expect(JSON.stringify(requests[2]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
-		} finally {
-			await r.runtime.shutdown();
-			r.store.close();
-		}
-	});
-
 	describe("a later prompt starts with every byte of the one before it", () => {
 		const probeCall = (extra: object = {}): ScriptCall =>
 			({ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }], ...extra }) as ScriptCall;
@@ -5004,6 +4921,89 @@ describe("steering", () => {
 				r.store.close();
 			}
 		});
+	});
+
+	test("toolsInInput steer replay keeps the old request prefix across a tool-description edit", async () => {
+		const gate = deferred<void>();
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "reply", parts: [{ type: "text", text: "adjusted" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "continued" }] },
+		);
+		let description = "probe v1";
+		const r = rig({
+			script,
+			step: { toolsInInput: true },
+			makeTools: () => ({
+				probe: defineTool({
+					description,
+					input: z.object({}),
+					execute: async () => {
+						await gate.promise;
+						return "ok";
+					},
+				}),
+			}),
+		});
+		try {
+			const first = submit(r, "start");
+			await first.firstToolCall;
+			const steer = submit(r, "pivot");
+			gate.resolve();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await steer.done).toEqual({ kind: "completed" });
+			description = "probe v2";
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const prompts = script.callOptions().map(
+				(options) => (JSON.parse(options) as { prompt: unknown[] }).prompt,
+			);
+			expect(JSON.stringify(prompts[2]!.slice(0, prompts[1]!.length))).toBe(
+				JSON.stringify(prompts[1]),
+			);
+		} finally {
+			gate.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a context note keeps the previous turn's last request as the next prefix", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 256_000 },
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({}),
+					execute: async () => "ok",
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "start");
+			expect(await first.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const requests = script.callOptions().map(
+				(options) => JSON.parse(options) as { prompt: unknown[] },
+			);
+			const last = requests[1]!.prompt;
+			expect(JSON.stringify(requests[2]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
 	});
 
 	test("a loop warning keeps the previous turn's last request as the next prefix", async () => {
