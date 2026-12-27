@@ -63,6 +63,7 @@ import { ResumeGate } from "./chat/resumeGate.ts";
 import { describe, LoadFailed } from "./opsShared.tsx";
 import { createTurnStore, isBusy, needsFreshConnection, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
+import { FEED_SILENCE } from "./live.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
 import { androidPushBridge } from "./androidPush.ts";
@@ -463,6 +464,8 @@ export function ChatView({
   placeholder,
   jumpTo,
   onJumped,
+  onHistoryShown,
+  eventSilence = FEED_SILENCE,
   deleted = false,
   now = Date.now(),
 }: {
@@ -494,6 +497,8 @@ export function ChatView({
   placeholder?: string | undefined;
   jumpTo?: JumpTarget | undefined;
   onJumped?: ((n: number) => void) | undefined;
+  onHistoryShown?: ((conversationId: string, throughSeq: number) => void) | undefined;
+  eventSilence?: typeof FEED_SILENCE;
   now?: number;
 }) {
   const [initial, setInitial] = useState<{
@@ -503,6 +508,7 @@ export function ChatView({
     ratings: AppRatedReply[];
     rateableMessageIds: string[];
     compactions: AppCompactionMark[];
+    throughSeq?: number | undefined;
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -536,6 +542,7 @@ export function ChatView({
           ratings: r.ratings,
           rateableMessageIds: r.rateableMessageIds,
           compactions: r.compactions ?? [],
+          throughSeq: r.throughSeq,
         }),
       (err: unknown) => {
         if (live) onLoadFailed(err);
@@ -590,6 +597,9 @@ export function ChatView({
         placeholder={placeholder}
         jumpTo={jumpTo}
         onJumped={onJumped}
+        onHistoryShown={onHistoryShown}
+        initialThroughSeq={initial.throughSeq}
+        eventSilence={eventSilence}
         deleted={deleted}
         now={now}
       />
@@ -627,6 +637,9 @@ function Chat({
   placeholder,
   jumpTo,
   onJumped,
+  onHistoryShown,
+  initialThroughSeq,
+  eventSilence: { firstEventMs, byteMs },
   deleted,
   now,
 }: {
@@ -663,6 +676,9 @@ function Chat({
   placeholder?: string | undefined;
   jumpTo?: JumpTarget | undefined;
   onJumped?: ((n: number) => void) | undefined;
+  onHistoryShown?: ((conversationId: string, throughSeq: number) => void) | undefined;
+  initialThroughSeq: number | undefined;
+  eventSilence: typeof FEED_SILENCE;
   deleted: boolean;
   now: number;
 }) {
@@ -700,6 +716,11 @@ function Chat({
   };
   const reads = useRef({ issued: 0, applied: 0, failed: 0, counted: 0, replace: false });
   const [readFailures, setReadFailures] = useState(0);
+  const [throughSeq, setThroughSeq] = useState(initialThroughSeq);
+  const reportShown = useEffectEvent((seq: number) => onHistoryShown?.(conversationId, seq));
+  useEffect(() => {
+    if (throughSeq !== undefined) reportShown(throughSeq);
+  }, [throughSeq]);
   const [storedAsOf] = useState(() => new Map(initial.map((m) => [m.id, 0])));
   const markStored = (ids: string[], read = reads.current.issued) => {
     for (const id of ids) storedAsOf.set(id, Math.max(read, storedAsOf.get(id) ?? 0));
@@ -783,9 +804,9 @@ function Chat({
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal and words a refusal; DefaultChatTransport requires the full fetch type
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const signals = nativePush ? [streamScope.current.signal] : [];
+        const signals = [streamScope.current.signal];
         if (init?.signal != null) signals.push(init.signal);
-        const response = await fetch(input, signals.length === 0 ? init : { ...init, signal: AbortSignal.any(signals) });
+        const response = await fetch(input, { ...init, signal: AbortSignal.any(signals) });
         if (response.ok) return response;
         const detail: unknown = await response.json().catch(() => null);
         throw new Error(errorDetail(detail, statusFailure("Couldn't reload this reply", response.status)));
@@ -913,6 +934,7 @@ function Chat({
         markStored(r.messages.map((m) => m.id), read);
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
+        setThroughSeq(r.throughSeq);
         return r.messages;
       },
       (err: unknown) => {
@@ -1031,9 +1053,20 @@ function Chat({
     };
     window.addEventListener("online", onOnline);
     reopenEvents.current = reopen;
+    let silence: ReturnType<typeof setTimeout> | undefined;
+    const expectWithin = (ms: number) => {
+      clearTimeout(silence);
+      silence = setTimeout(() => {
+        console.warn("conversation events went silent; reconnecting");
+        streamScope.current.abort();
+        streamScope.current = new AbortController();
+        attempt.abort();
+      }, ms);
+    };
     const run = async () => {
       while (!controller.signal.aborted) {
         attempt = new AbortController();
+        expectWithin(firstEventMs);
         setEventsUp(false);
         turnStore.dispatch({ type: "connect" });
         try {
@@ -1059,12 +1092,14 @@ function Chat({
             if (controller.signal.aborted) return;
             if (done) break;
             parse(value);
+            if (connected) expectWithin(byteMs);
           }
         } catch (err) {
           attempt.abort();
           if (controller.signal.aborted) return;
           console.warn("conversation events disconnected", err);
         }
+        clearTimeout(silence);
         connected = false;
         firstState = false;
         setEventsUp(false);
@@ -1077,12 +1112,13 @@ function Chat({
     };
     void run();
     return () => {
+      clearTimeout(silence);
       controller.abort();
       window.removeEventListener("online", onOnline);
       if (reopenEvents.current === reopen) reopenEvents.current = null;
       eventsScope.current = null;
     };
-  }, [token, conversationId, resumed, nativePush, turnStore]);
+  }, [token, conversationId, resumed, nativePush, turnStore, firstEventMs, byteMs]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // The outline rail is a pointer/keyboard affordance — phones don't
