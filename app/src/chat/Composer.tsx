@@ -28,7 +28,7 @@ import type { MessageBoxHandle } from './MessageBox.tsx';
 import { useAttachments } from "./useAttachments.ts";
 import { useCamera } from "./useCamera.tsx";
 import { useSkillStaging } from "./useSkillStaging.ts";
-import { leaveFocus, takeFocus, useSubmit } from "./useSubmit.ts";
+import { leaveFocus, useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
 import { describe } from "../opsShared.tsx";
 import { noSubscribe, useLiveStoreOrNull } from "../useLive.tsx";
@@ -592,7 +592,6 @@ export function Composer({
 	}, [draftRestore]);
 	const formRef = useRef<HTMLFormElement | null>(null);
 	useLayoutEffect(() => {
-		if (takeFocus(draftScope)) boxRef.current?.focus("end");
 		const form = formRef.current;
 		return () => {
 			const focused = document.activeElement;

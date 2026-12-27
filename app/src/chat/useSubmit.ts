@@ -26,7 +26,6 @@ export function takeFocus(scope: string): boolean {
 }
 
 export function handOffComposerDraft(from: string, to: string): void {
-	if (focusLeftIn === from) focusLeftIn = to;
 	mergeComposerDraft(from, to);
 	const pending = inFlight.get(from);
 	if (pending === undefined || inFlight.has(to)) return;

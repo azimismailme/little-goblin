@@ -655,7 +655,8 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/c/workshop");
 	});
 
-	test("text typed during a send that starts a bot's new conversation goes along with the box", async () => {
+	test("text typed during a send that starts a bot's new conversation goes along with the box and its focus on a phone", async () => {
+		phone = true;
 		conversations = [conv("workshop")];
 		bots = [workshopBot()];
 		await open("/app/c/workshop");
@@ -668,13 +669,17 @@ describe("home screen", () => {
 				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
 			);
 		});
-		await act(async () => typeInBox(box(), "first and more"));
+		await act(async () => {
+			boxView(box())!.focus();
+			typeInBox(box(), "first and more");
+		});
 		conversations = [conv("workshop-2"), conv("workshop")];
 		bots = [workshopBot({ mainConversationId: "app/workshop-2", previousMainConversationIds: ["app/workshop"] })];
 		await act(async () => reply.resolve(Response.json({ submitted: true, conversationId: "app/workshop-2", rolled: true }, { status: 202 })));
 		await act(async () => {});
 		expect(win.location.pathname).toBe("/app/c/workshop-2");
 		expect(box().textContent).toBe(" and more");
+		expect(win.document.activeElement === (box() as unknown)).toBe(true);
 		expect(loadComposerDraft("app/workshop-2")).toEqual(textDraft(" and more"));
 		expect(loadComposerDraft("app/workshop")).toBeNull();
 	});

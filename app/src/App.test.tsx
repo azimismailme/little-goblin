@@ -5304,6 +5304,10 @@ describe("app notes and chat navigation", () => {
 
 	const typeDraft = (text: string) =>
 		typeInto(container.querySelector("form.composer .message-box")!, text, win.HTMLTextAreaElement.prototype);
+	const caretAtEnd = () => {
+		const state = boxView(container.querySelector("form.composer .message-box")!)!.state;
+		return state.selection.empty && state.selection.to === state.doc.content.size - 1;
+	};
 	const boxFocused = () => win.document.activeElement?.classList.contains("message-box") === true;
 
 	const openRollOne = async () => {
@@ -5327,6 +5331,7 @@ describe("app notes and chat navigation", () => {
 		expect(container.textContent).toContain("new roll message");
 		expect(composerText()).toBe("half a thought");
 		expect(boxFocused()).toBe(true);
+		expect(caretAtEnd()).toBe(true);
 		expect(loadComposerDraft("app/roll-2")).toEqual(textDraft("half a thought"));
 		expect(loadComposerDraft("app/roll-1")).toBeNull();
 	});

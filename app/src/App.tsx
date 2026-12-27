@@ -56,7 +56,7 @@ import {
 import { describe, LoadFailed, relTime } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
-import { handOffComposerDraft } from "./chat/useSubmit.ts";
+import { handOffComposerDraft, takeFocus } from "./chat/useSubmit.ts";
 import { moveVoiceNotes } from "./chat/keptNotes.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
@@ -318,6 +318,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const [botRollLanding, setBotRollLanding] = useState<{
 		conversationId: string;
 		messageId?: string;
+		focus?: boolean;
 	} | null>(null);
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	// Chat column width — a header selector on the chat page, persisted
@@ -530,13 +531,17 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const listBehind = rollingChain.some((roll) => roll.id === rollHead) && !rollingChain.some((roll) => roll.id === draftRoll);
 	useLayoutEffect(() => {
 		if (rollHead === null || draftRoll === rollHead) return;
-		if (draftRoll !== null && !listBehind && !olderRollByHand.current) handOffDraft(draftRoll, rollHead);
+		if (draftRoll !== null && !listBehind && !olderRollByHand.current) {
+			handOffDraft(draftRoll, rollHead);
+			if (takeFocus(draftRoll)) setRollFocus((n) => n + 1);
+		}
 		setDraftRoll(rollHead);
 	}, [rollHead, draftRoll, listBehind, handOffDraft]);
 	const [botDraftMove, setBotDraftMove] = useState<{ from: string; to: string } | null>(null);
 	useLayoutEffect(() => {
 		if (botDraftMove === null) return;
 		handOffDraft(botDraftMove.from, botDraftMove.to);
+		if (takeFocus(botDraftMove.from)) setBotRollLanding((landing) => landing && { ...landing, focus: true });
 		setBotDraftMove(null);
 	}, [botDraftMove, handOffDraft]);
 	useEffect(() => {
@@ -1988,7 +1993,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								}}
 								onRoll={currentMainBot === undefined ? undefined : () => rollChat(currentMainBot.id)}
 								rollDisabled={currentMainBot !== undefined && all.some((chat) => chat.id === botMainId && chat.busy)}
-								focusSignal={botRollLanding?.conversationId === current && botRollLanding.messageId === undefined ? 1 : undefined}
+								focusSignal={botRollLanding?.conversationId === current && (botRollLanding.messageId === undefined || botRollLanding.focus === true) ? 1 : undefined}
 								followAfter={botRollLanding?.conversationId === current ? botRollLanding.messageId : undefined}
 								onFollowStarted={() => setBotRollLanding((landing) => landing?.conversationId === current ? null : landing)}
 								header={currentMainBot === undefined ? undefined : (
