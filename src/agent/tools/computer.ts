@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import type { Desktops } from "../../desktops.ts";
+import type { DesktopOpOpts, Desktops } from "../../desktops.ts";
 import type { LeaseHolder } from "../../desktops-store.ts";
 import { CUA_TOOLS } from '../../desktops-cua.ts';
 import type { CuaTool } from '../../desktops-cua.ts';
@@ -111,9 +111,10 @@ const TOOL_DESCRIPTIONS = {
 async function withDesktop<T>(
 	deps: ComputerToolDeps,
 	fn: () => Promise<T>,
+	opts?: DesktopOpOpts,
 ): Promise<T | { error: string }> {
 	try {
-		await deps.desktops.claim(deps.desktop, holderOf(deps.conversation));
+		await deps.desktops.claim(deps.desktop, holderOf(deps.conversation), opts);
 		return await fn();
 	} catch (err) {
 		if (err instanceof DesktopLeaseError) return { error: err.message };
@@ -170,7 +171,8 @@ function actTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: TOOL_DESCRIPTIONS.act,
 		input: actSchema,
-		execute: async (input) => {
+		execute: async (input, { abortSignal }) => {
+			const opts = abortSignal === undefined ? undefined : { abortSignal };
 			const tool = input.tool;
 			if (!isCuaTool(tool)) {
 				return {
@@ -182,7 +184,8 @@ function actTool(deps: ComputerToolDeps): Tool {
 					kind: "cua",
 					tool,
 					args: input.args,
-				}),
+				}, opts),
+				opts,
 			);
 			if ("error" in out) return out;
 			return {
@@ -197,13 +200,15 @@ function launchTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: TOOL_DESCRIPTIONS.launch,
 		input: launchSchema,
-		execute: async (input) => {
+		execute: async (input, { abortSignal }) => {
+			const opts = abortSignal === undefined ? undefined : { abortSignal };
 			const out = await withDesktop(deps, () =>
 				deps.desktops.act(deps.desktop, holderOf(deps.conversation), input.observation_id, {
 					kind: "launch",
 					app: "chromium",
 					...(input.url !== undefined ? { url: input.url } : {}),
-				}),
+				}, opts),
+				opts,
 			);
 			if ("error" in out) return out;
 			return {

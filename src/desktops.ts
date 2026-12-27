@@ -106,17 +106,17 @@ export interface DesktopOpOpts {
 }
 
 export interface Desktops {
-	allocate(name: string, opts?: { image?: string }): Promise<{ row: DesktopRow; note?: string }>;
+	allocate(name: string, opts?: { image?: string } & DesktopOpOpts): Promise<{ row: DesktopRow; note?: string }>;
 	list(): DesktopRow[];
 	get(name: string): DesktopRow | null;
 	/** The reconcile's lifecycle note rides the return, never the row. */
-	claim(name: string, holder: LeaseHolder): Promise<DesktopRow & { note?: string }>;
-	release(name: string, holder: LeaseHolder): Promise<void>;
-	handoff(name: string, from: LeaseHolder, to: LeaseHolder): Promise<void>;
+	claim(name: string, holder: LeaseHolder, opts?: DesktopOpOpts): Promise<DesktopRow & { note?: string }>;
+	release(name: string, holder: LeaseHolder, opts?: DesktopOpOpts): Promise<void>;
+	handoff(name: string, from: LeaseHolder, to: LeaseHolder, opts?: DesktopOpOpts): Promise<void>;
 	takeControl(name: string, now?: number): Promise<DesktopRow & { note?: string }>;
 	renewControl(name: string, now?: number): Promise<void>;
 	openLiveView(name: string, mode: LiveViewMode, now?: number): Promise<PodmanStream>;
-	reserve(name: string, reserved: boolean): Promise<void>;
+	reserve(name: string, reserved: boolean, opts?: DesktopOpOpts): Promise<void>;
 	setNetwork(name: string, enabled: boolean, opts?: DesktopOpOpts): Promise<void>;
 	destroy(name: string, by: LeaseHolder, opts?: DesktopOpOpts): Promise<void>;
 	screenshot(name: string): Promise<{ id: string; path: string; bytes: Uint8Array; note?: string }>;
@@ -129,6 +129,7 @@ export interface Desktops {
 		holder: LeaseHolder,
 		obsId: string,
 		action: DesktopAction,
+		opts?: DesktopOpOpts,
 	): Promise<{ result: unknown; note?: string }>;
 	/** The caller owns the source's provenance; no lease needed. */
 	cpIn(
@@ -269,6 +270,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 	return {
 		close: () => store.close(),
 		async allocate(name, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "allocate");
 			if (opts?.image !== undefined && !imageRefSchema.safeParse(opts.image).success) {
 				throw refuse(
@@ -295,11 +297,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			pendingAllocs.add(name);
 			try {
 				return await lane(name, async () => {
+					opts?.abortSignal?.throwIfAborted();
 					if (store.get(name) !== null) {
 						throw refuse(name, "allocate", `desktop ${name} already exists`);
 					}
 					const container = containerNameForDesktop(name);
 					const ins = await podman.inspect(container);
+					opts?.abortSignal?.throwIfAborted();
 					if (ins.state !== "missing") {
 						requireOurs(name, ins);
 						const adopted = freshRow(name, {
@@ -315,7 +319,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						};
 					}
 					const image = opts?.image ?? cfg().image;
-					await createContainer(name, image, false);
+					await createContainer(name, image, false, opts?.abortSignal);
 					const row = freshRow(name, { image, network: false });
 					store.put(row);
 					log.info("desktop created", { desktop: name, container, image });
@@ -334,10 +338,12 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			return store.get(name);
 		},
 
-		async claim(name, holder) {
+		async claim(name, holder, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "claim");
 			return await lane(name, async () => {
-				const ready = await ensureLocked(name);
+				const ready = await ensureLocked(name, opts?.abortSignal);
+				opts?.abortSignal?.throwIfAborted();
 				const row = ready.row;
 				const now = Date.now();
 				if (leaseLive(row, now) && !leaseHeldBy(row, holder, now)) {
@@ -356,6 +362,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					} catch (err) {
 						throw refuse(name, "claim", err instanceof Error ? err.message : "desktop claim refused", holder, err);
 					}
+					opts?.abortSignal?.throwIfAborted();
 				}
 				const transition =
 					row.leaseKind === null
@@ -381,9 +388,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		// Same sweep-then-lane order as claim/act — a row read outside
 		// the lane loses updates to an in-flight act; skipping the
 		// sweep would cut in line ahead of it.
-		async release(name, holder) {
+		async release(name, holder, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "release");
 			await lane(name, async () => {
+				opts?.abortSignal?.throwIfAborted();
 				const row = store.get(name);
 				if (row === null) {
 					throw refuse(name, "release", `no desktop named ${name}`, holder);
@@ -409,9 +418,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			});
 		},
 
-		async handoff(name, from, to) {
+		async handoff(name, from, to, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "handoff");
 			await lane(name, async () => {
+				opts?.abortSignal?.throwIfAborted();
 				const row = store.get(name);
 				if (row === null) {
 					throw refuse(name, "handoff", `no desktop named ${name}`, from);
@@ -503,9 +514,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			});
 		},
 
-		async reserve(name, reserved) {
+		async reserve(name, reserved, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "reserve");
 			await lane(name, async () => {
+				opts?.abortSignal?.throwIfAborted();
 				const row = store.get(name);
 				if (row === null) {
 					throw refuse(name, "reserve", `no desktop named ${name}`);
@@ -698,11 +711,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			});
 		},
 
-		async act(name, holder, obsId, action) {
+		async act(name, holder, obsId, action, opts) {
+			opts?.abortSignal?.throwIfAborted();
 			sweepOnce(name, "act");
 			return await lane(name, async () => {
 				const t0 = Date.now();
-				const ready = await ensureLocked(name);
+				const ready = await ensureLocked(name, opts?.abortSignal);
+				opts?.abortSignal?.throwIfAborted();
 				const row = ready.row;
 				const now = Date.now();
 				if (!leaseHeldBy(row, holder, now)) {
@@ -754,6 +769,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				// Consume the observation and renew the lease BEFORE
 				// dispatch — a failed or timed-out call still burns
 				// the frame it was bound to.
+				const unused = { ...row };
+				let inputSent = false;
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
 				row.lastObsUsed = true;
 				row.lastActSig = sig;
@@ -764,7 +781,10 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				try {
 					if (action.kind === "launch") {
 						if (action.app === "chromium") {
-							await launchBrowserTarget(ready.container, action.url, deps.browserChannel, deps.heldBrowser?.(name));
+							await launchBrowserTarget(ready.container, action.url, deps.browserChannel, deps.heldBrowser?.(name), {
+								abortSignal: opts?.abortSignal,
+								onInput: () => { inputSent = true; },
+							});
 						}
 						result = { launched: action.app };
 					} else {
@@ -775,6 +795,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						result = await cuaCall(ready.container, action.tool, args, name);
 					}
 				} catch (err) {
+					if (!inputSent && opts?.abortSignal?.aborted === true && err === opts.abortSignal.reason) {
+						store.put(unused);
+						log.info("desktop act cancelled before input", { desktop: name, holder: holderLabel(holder), obs: obsId });
+						throw err;
+					}
 					log.warn("desktop act failed", err, {
 						desktop: name,
 						holder: holderLabel(holder),
@@ -784,6 +809,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					});
 					const current = store.get(name);
 					if (current !== null) store.put({ ...current, lastActSig: null, lastActFrameHash: null });
+					if (opts?.abortSignal?.aborted === true && err === opts.abortSignal.reason) throw err;
 					throw new DesktopError(
 						`${err instanceof Error ? err.message : String(err)} — the action may have partially run on ${name}; take a fresh screenshot before retrying`,
 						{ cause: err },
