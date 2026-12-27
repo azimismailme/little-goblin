@@ -103,7 +103,8 @@ export function makeGuestSession(ctx: GuestSessionCtx): GuestSession {
 					);
 				}
 				try {
-					return JSON.parse(output);
+					const parsed: unknown = JSON.parse(output);
+					return parsed;
 				} catch {
 					throw new DesktopError(
 						`cua-driver ${tool} returned unparseable output on desktop ${name}: ${output.slice(0, 300)}`,
