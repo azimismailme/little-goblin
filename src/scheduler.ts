@@ -8,6 +8,7 @@ import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
 import { wakeFreshRun, wakeTarget, type WakeDeps } from "./wake.ts";
 import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } from "./programs.ts";
+import { programChatOnRecord } from "./program-alerts.ts";
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
@@ -495,6 +496,7 @@ function freshRunChat(
 		deps.store.setMeta(conv.id, {
 			title: `${program.name} · ${formatArrival(scheduledFor).slice(0, 16).replace(" ", "T")}`,
 			titleImplicit: false,
+			memoryExcluded: !programChatOnRecord(deps.store.db, program.target),
 			...(pinned === null
 				? {}
 				: { model: pinned.model, thinking: pinned.thinking, persona: pinned.persona }),
