@@ -10,7 +10,23 @@ type PendingSend = { scope: string; onReturn?: (accepted: Draft | null) => void 
 
 const inFlight = new Map<string, PendingSend>();
 
+let focusLeftIn: string | null = null;
+
+export function leaveFocus(scope: string): void {
+	focusLeftIn = scope;
+	queueMicrotask(() => {
+		focusLeftIn = null;
+	});
+}
+
+export function takeFocus(scope: string): boolean {
+	if (focusLeftIn !== scope) return false;
+	focusLeftIn = null;
+	return true;
+}
+
 export function handOffComposerDraft(from: string, to: string): void {
+	if (focusLeftIn === from) focusLeftIn = to;
 	mergeComposerDraft(from, to);
 	const pending = inFlight.get(from);
 	if (pending === undefined || inFlight.has(to)) return;

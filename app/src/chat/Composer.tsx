@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Camera } from "lucide-react";
@@ -28,7 +28,7 @@ import type { MessageBoxHandle } from './MessageBox.tsx';
 import { useAttachments } from "./useAttachments.ts";
 import { useCamera } from "./useCamera.tsx";
 import { useSkillStaging } from "./useSkillStaging.ts";
-import { useSubmit } from "./useSubmit.ts";
+import { leaveFocus, takeFocus, useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
 import { describe } from "../opsShared.tsx";
 import { noSubscribe, useLiveStoreOrNull } from "../useLive.tsx";
@@ -590,6 +590,15 @@ export function Composer({
 		onDraftRestored?.();
 		boxRef.current?.focus("end");
 	}, [draftRestore]);
+	const formRef = useRef<HTMLFormElement | null>(null);
+	useLayoutEffect(() => {
+		if (takeFocus(draftScope)) boxRef.current?.focus("end");
+		const form = formRef.current;
+		return () => {
+			const focused = document.activeElement;
+			if (focused?.classList.contains("message-box") === true && form?.contains(focused) === true) leaveFocus(draftScope);
+		};
+	}, [draftScope]);
 	useKeyboard({
 		focusRef: boxRef,
 		focusSignal,
@@ -599,6 +608,7 @@ export function Composer({
 	});
 	return (
 		<form
+			ref={formRef}
 			className={recording ? "composer recording" : "composer"}
 			onSubmit={(e) => {
 				e.preventDefault();
