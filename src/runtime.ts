@@ -696,11 +696,12 @@ export class Runtime {
 					throw new Error(`pending input ${meta.id} missing from ${convId} during claim`);
 				}
 				const seq = this.deps.store.append(convId, [row.message])[0]!;
-				return { turn, id: meta.id, seq };
+				return { turn, id: meta.id, seq, message: row.message };
 			}),
 		)();
-		for (const { turn, id, seq } of claimed) {
+		for (const { turn, id, seq, message } of claimed) {
 			turn.seq = seq;
+			turn.message = message;
 			delete turn.pending;
 			log.info("app pending input claimed", {
 				conversation: convId,
