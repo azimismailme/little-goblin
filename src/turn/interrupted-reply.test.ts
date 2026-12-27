@@ -17,6 +17,7 @@ import {
 	ringCutChats,
 	unlandedProgressEvent,
 } from "./unlanded-progress.ts";
+import { withdrawnInputMetadata } from "./withdrawn-input.ts";
 
 type Store = ReturnType<typeof openStore>;
 
@@ -303,6 +304,37 @@ describe("a scheduled run in a chat, cut by a restart", () => {
 		expect(sent.rings.map((ring) => ring.conversationId)).toEqual([conv.id]);
 		expect(records(store, conv.id)).toHaveLength(1);
 		store.close();
+	});
+
+	test("gets no record or ring when it was already withdrawn, and a message beside it still does", () => {
+		for (const withMessage of [false, true]) {
+			const dbPath = tmpDb("goblin-cut-");
+			const first = firstProcess(dbPath);
+			const conv = chat(first.store);
+			fires(first.store, conv.id);
+			const withdrawn = first.store.lastSeq(conv.id)!;
+			first.store.append(
+				conv.id,
+				[
+					{
+						id: "n-withdrawn",
+						role: "system",
+						parts: [{ type: "text", text: "Not run: digest is paused." }],
+						metadata: withdrawnInputMetadata(withdrawn),
+					},
+				],
+				{ anchorSeq: withdrawn },
+			);
+			if (withMessage) {
+				first.store.append(conv.id, [{ id: "u-typed", role: "user", parts: [{ type: "text", text: "hello" }] }]);
+			}
+			first.store.close();
+
+			const { store, journal } = boot(dbPath);
+			expect(records(store, conv.id)).toHaveLength(withMessage ? 2 : 1);
+			expect(journal.pendingRings()).toHaveLength(withMessage ? 1 : 0);
+			store.close();
+		}
 	});
 
 	test("in a chat of its own stays with its alert when it had not started", () => {

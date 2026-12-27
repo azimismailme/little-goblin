@@ -12,6 +12,7 @@ import { log } from "../log.ts";
 import { isMachineryMessage, isScheduleFire } from "../tags.ts";
 import type { BootRing, PendingRing, TurnJournal, TurnRun, TurnToolCall } from "../turn-journal.ts";
 import { completedRing } from "./reply-ring.ts";
+import { withdrawnInputSeqs } from "./withdrawn-input.ts";
 
 const TEXT_TAIL_CHARS = 2000;
 const ARGS_PREVIEW_CHARS = 160;
@@ -362,10 +363,13 @@ export function appendInterruptedProgress(
 export function appendUnstartedInterruption(
 	store: ConversationStore,
 	conversationId: string,
-	inputSeqs: readonly number[],
+	unstartedSeqs: readonly number[],
 ): BootRing | null {
 	const conv = store.get(conversationId);
 	if (conv === null || channelOf(conv.id) !== "app" || conv.agentType !== null) return null;
+	const withdrawn = withdrawnInputSeqs(store.historyDetail(conv.id));
+	const inputSeqs = unstartedSeqs.filter((seq) => !withdrawn.has(seq));
+	if (inputSeqs.length === 0) return null;
 	const anchorSeq = Math.max(...inputSeqs);
 	if (hasOutcome(store, conv.id, anchorSeq)) return null;
 	const event = unlandedProgressEvent(null, { kind: "interrupted", runId: "", reply: null });

@@ -7,6 +7,15 @@ export function withdrawnInputMetadata(seq: number): z.infer<typeof withdrawnInp
 	return { withdrawnInputSeq: seq };
 }
 
+export function withdrawnInputSeqs(entries: readonly { message: Message }[]): ReadonlySet<number> {
+	return new Set(
+		entries.flatMap(({ message }) => {
+			const parsed = message.role === "system" ? withdrawnInputSchema.safeParse(message.metadata) : null;
+			return parsed?.success === true ? [parsed.data.withdrawnInputSeq] : [];
+		}),
+	);
+}
+
 export function withdrawnBesideNotice<E extends { seq: number; message: Message }>(entries: E[]): E[] {
 	const noticeOf = new Map<number, E>();
 	for (const entry of entries) {
