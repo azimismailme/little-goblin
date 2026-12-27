@@ -5,14 +5,17 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
 	appendFileSync,
 	existsSync,
+	chmodSync,
 	mkdtempSync,
+	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { log, setLogFile, setLogLevel, setLogStream, setLogWriter, type LogLevel } from "./log.ts";
+import { log, logFiles, setLogFile, setLogLevel, setLogStream, setLogWriter, type LogLevel } from "./log.ts";
 
 let dirs: string[] = [];
 function tmpHome(): string {
@@ -144,6 +147,64 @@ describe("file sink", () => {
 		log.info("third");
 		expect(calls).toBe(4);
 		expect(lines(target).map((l) => l.msg)).toEqual(["second", "third"]);
+	});
+});
+
+describe("rotation", () => {
+	const limits = { maxBytes: 400, keep: 3 };
+
+	test("the log starts a new file at the size limit and loses no line", () => {
+		const target = join(tmpHome(), "goblin.log");
+		setLogFile(target, limits);
+		for (let i = 0; i < 12; i++) log.info(`line ${i}`);
+		const files = logFiles(target);
+		expect(files.length).toBeGreaterThan(1);
+		for (const file of files) expect(readFileSync(file).length).toBeLessThanOrEqual(400);
+		expect(files.reverse().flatMap((file) => lines(file).map((l) => l.msg))).toEqual(
+			Array.from({ length: 12 }, (_, i) => `line ${i}`),
+		);
+	});
+
+	test("only the set number of old files stays, and the newest lines are in the active file", () => {
+		const dir = tmpHome();
+		const target = join(dir, "goblin.log");
+		setLogFile(target, limits);
+		for (let i = 0; i < 100; i++) log.info(`line ${i}`);
+		expect(readdirSync(dir).sort()).toEqual([
+			"goblin.log",
+			"goblin.log.1",
+			"goblin.log.2",
+			"goblin.log.3",
+		]);
+		expect(lines(target).at(-1)?.msg).toBe("line 99");
+	});
+
+	test("a log that is already over the limit at start moves aside whole", () => {
+		const target = join(tmpHome(), "goblin.log");
+		const old = `${JSON.stringify({ msg: "old", pad: "x".repeat(1000) })}\n`;
+		writeFileSync(target, old);
+		setLogFile(target, limits);
+		log.info("new");
+		expect(readFileSync(`${target}.1`, "utf8")).toBe(old);
+		expect(lines(target).map((l) => l.msg)).toEqual(["new"]);
+	});
+
+	test("a failed change keeps every line in the same file", () => {
+		const dir = tmpHome();
+		const target = join(dir, "goblin.log");
+		setLogFile(target, limits);
+		log.info("line 0");
+		mkdirSync(`${target}.1`);
+		mkdirSync(`${target}.2`);
+		writeFileSync(`${target}.3`, "oldest");
+		chmodSync(dir, 0o500);
+		try {
+			for (let i = 1; i < 12; i++) log.info(`line ${i}`);
+		} finally {
+			chmodSync(dir, 0o700);
+		}
+		expect(lines(target).map((l) => l.msg)).toEqual(Array.from({ length: 12 }, (_, i) => `line ${i}`));
+		expect(readFileSync(`${target}.3`, "utf8")).toBe("oldest");
 	});
 });
 

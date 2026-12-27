@@ -454,6 +454,13 @@ Every line is JSON, on stdout (→ the journal) and appended to
 journal rotation). The log level comes from config (`debug` | `info` |
 `warn` | `error`).
 
+At 32 MiB the file becomes `goblin.log.1` and a new `goblin.log` starts.
+Four old files stay (`.1` is the newest); the oldest goes at the next change
+(decided by the operator, 2026-12-27: rotate by size, keep a few old files).
+The limits are `LOG_ROTATION` in [`src/log.ts`](../src/log.ts). The app's log
+page and the scripts here read the old files too. Follow the live file with
+`tail -F`, not `tail -f`, so the follow survives a change.
+
 The rule the codebase holds itself to: a screenshot of weird behavior plus
 the log file must fully reconstruct what the process did. Every arrival,
 every send, every model and tool call, every settings change and error path
@@ -464,10 +471,10 @@ codebase too).
 Useful patterns:
 
 ```sh
-# everything for one conversation
-grep '"conversation":"topic:<chat>:<thread>"' ~/goblin/state/goblin.log
+# everything for one conversation, old files included
+grep -h '"conversation":"topic:<chat>:<thread>"' ~/goblin/state/goblin.log*
 # errors only
-grep '"level":"error"' ~/goblin/state/goblin.log
+grep -h '"level":"error"' ~/goblin/state/goblin.log*
 ```
 
 ## Cache telemetry

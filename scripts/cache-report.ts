@@ -1,10 +1,15 @@
+import { statSync } from "node:fs";
 import { z } from "zod";
+import { logFiles } from "../src/log.ts";
 
 const args = z
 	.tuple([z.string().min(1), z.coerce.number().int().positive().max(1_000_000).optional()])
 	.parse(process.argv.slice(2));
-const file = Bun.file(args[0]);
-if (file.size > 64 * 1024 * 1024) throw new Error("cache report input exceeds 64 MiB");
+const files = logFiles(args[0]).reverse();
+if (files.length === 0) throw new Error(`no log at ${args[0]}`);
+for (const path of files) {
+	if (statSync(path).size > 64 * 1024 * 1024) throw new Error(`cache report input exceeds 64 MiB: ${path}`);
+}
 
 const receiptSchema = z.object({
 	ts: z.iso.datetime(),
@@ -76,7 +81,11 @@ const legacy: Receipt[] = [];
 let malformedJsonLines = 0;
 let invalidUsageLines = 0;
 const seenCalls = new Set<string>();
-for (const line of (await file.text()).split("\n")) {
+const lines: string[] = [];
+for (const path of files) {
+	for (const line of (await Bun.file(path).text()).split("\n")) lines.push(line);
+}
+for (const line of lines) {
 	if (line.trim() === "") continue;
 	let raw: unknown;
 	try {
