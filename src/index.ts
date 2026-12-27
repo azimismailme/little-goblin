@@ -789,7 +789,7 @@ async function boot() {
 		// Temp-skill previews score through the same gate as the mail
 		// injection check — absent = the endpoint answers 503.
 		...(system1Gate
-			? { skillFetch: { gate: system1Gate as Pick<typeof system1Gate, "decide"> } }
+			? { skillFetch: { gate: system1Gate } }
 			: {}),
 		auth,
 		paths,

@@ -2,7 +2,6 @@ import { join } from "node:path";
 import type { AuthStore } from "../auth.ts";
 import { newestTurnCall, openCacheObservation } from "../cache-observation.ts";
 import type { ConfigRef } from "../config.ts";
-import type { Config } from "../config-schema.ts";
 import { openStore } from "../conversation.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
@@ -142,7 +141,7 @@ export function setup(
 			http: { port: 0 },
 			logLevel: "info",
 			...(opts.token !== undefined ? { appToken: opts.token } : {}),
-		} as Config,
+		},
 		ttsDown: false,
 	};
 	const watches = makeWatches(store.db, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date("2026-11-22T08:00:00.000Z")));

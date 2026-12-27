@@ -925,7 +925,7 @@ export class Runtime {
 				),
 			live,
 			members,
-		) as ClaimedTurn[];
+		);
 	}
 
 	private async recallMemory(

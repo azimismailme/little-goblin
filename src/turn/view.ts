@@ -523,8 +523,9 @@ export async function buildModelView(
 	let foreignReasoningParts = 0;
 	for (const [i, m] of prepared.entries()) {
 		const renderedStart = messages.length;
-		if (slots[i]?.directText !== undefined) {
-			const direct: PromptMessage = { role: "user", content: slots[i]!.directText! };
+		const directText = slots[i]?.directText;
+		if (directText !== undefined) {
+			const direct: PromptMessage = { role: "user", content: directText };
 			messages.push(direct);
 			unmergeable.add(direct);
 			continue;

@@ -306,7 +306,7 @@ export function fenceTools(opts: {
 		};
 		let result: ReturnType<typeof execute>;
 		try {
-			result = execute(input as never, callOptions);
+			result = execute(input, callOptions);
 		} catch (err) {
 			release();
 			if (journal !== undefined && runId !== undefined) {
@@ -340,7 +340,7 @@ export function fenceTools(opts: {
 			result !== null &&
 			typeof result === "object" &&
 			"then" in result &&
-			typeof (result as { then: unknown }).then === "function"
+			typeof result.then === "function"
 		) {
 			return Promise.resolve(result).then(
 				(value) => finish(value),

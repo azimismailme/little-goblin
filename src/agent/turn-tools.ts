@@ -491,7 +491,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				if (tool !== undefined) picked[name] = tool;
 			}
 			childAllows = allow;
-			surfaced = picked as typeof tools;
+			surfaced = picked;
 		} else if (agents !== null) {
 			surfaced = withAgent(tools, {
 				engine: scopedAgentChildren(agents, store.bots, conv.id),
