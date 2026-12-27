@@ -506,6 +506,7 @@ async function boot() {
 		store,
 		observation: cacheObservations,
 		paths,
+		changed: (conversationId) => runtime.emitConversationHistory(conversationId),
 		notify: (conversationId, skills) =>
 			sendSkillProposedNotice(attach.api(), conversationId, skills, paths.skillsProposed()),
 		recordSources: (conversationId, reviewId, skills) => {
@@ -781,6 +782,7 @@ async function boot() {
 	});
 	const operatorSeams = makeOperatorSeams({
 		store,
+		historyChanged: (conversationId) => runtime.emitConversationHistory(conversationId),
 		memory,
 		...(outageTracker === null ? {} : { memoryOutage: outageTracker }),
 		programs,
