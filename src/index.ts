@@ -44,7 +44,7 @@ import { captureConversationSettings, openStore } from "./conversation.ts";
 import { delegationWake, makeDelegateDeps, wireDelegation } from "./delegation-lifecycle.ts";
 import { makeT3 } from "./t3.ts";
 import { makeGitHub } from "./github.ts";
-import { reminderChat } from "./reminder-chat.ts";
+import { reminderChat, watchNoticeChat } from "./reminder-chat.ts";
 import { makeReminders } from "./reminders.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
@@ -731,6 +731,11 @@ async function boot() {
 		readPr: (repository, number) => github.readPr(repository, number),
 		now: wallClock,
 		chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
+		noticeChat: (id) => watchNoticeChat({ store, config: () => configRef.current }, id),
+		notice: (chat, text) => {
+			store.append(chat, [noticeMessage(text)]);
+			runtime.emitConversationHistory(chat);
+		},
 	});
 	const OBSERVE_MS = 60_000;
 	const watchTicker = every(OBSERVE_MS, "watch observe", () => watchObserver.observe(), { unref: true });

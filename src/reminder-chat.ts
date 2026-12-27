@@ -1,5 +1,6 @@
 import type { Config } from "./config-schema.ts";
 import type { ConversationStore } from "./conversation.ts";
+import { channelOf } from "./conversation-address.ts";
 import { mainChatId } from "./program-alert-delivery.ts";
 import { programRunHomeChat } from "./program-alerts.ts";
 
@@ -21,4 +22,9 @@ export function reminderChat(deps: ReminderChatDeps, conversationId: string): st
 		return mainChatId(deps.store, deps.config());
 	}
 	return target;
+}
+
+export function watchNoticeChat(deps: ReminderChatDeps, conversationId: string): string {
+	const chat = reminderChat(deps, conversationId);
+	return chat !== null && channelOf(chat) === "app" ? chat : mainChatId(deps.store, deps.config());
 }

@@ -34,6 +34,20 @@ function prChanged(before: PrSnapshot, after: PrSnapshot): boolean {
 			!after.checks.some((c) => c.status !== "COMPLETED"));
 }
 
+const NOTICE_AFTER_MS = 10 * 60_000;
+
+function outageText(watches: readonly Watch[]): string {
+	const names = watches.flatMap(({ id, target }) => {
+		if (target.kind === "pr") return [`PR ${target.repository}#${target.number} (watch #${id})`];
+		return target.kind === "thread" ? [`T3 Code thread ${target.thread} (watch #${id})`] : [];
+	});
+	const commands = [
+		...(watches.some(({ target }) => target.kind === "pr") ? ["`gh`"] : []),
+		...(watches.some(({ target }) => target.kind === "thread") ? ["`t3`"] : []),
+	].join(" and ");
+	return `⚠️ Goblin could not check ${names.join(", ")} for ${NOTICE_AFTER_MS / 60_000} minutes. It keeps trying. If this does not clear, check that ${commands} still works and is signed in on Goblin's computer.`;
+}
+
 export function makeWatchObserver(deps: {
 	watches: Watches;
 	wakes: WakeStore;
@@ -42,12 +56,44 @@ export function makeWatchObserver(deps: {
 	readPr(repository: string, number: number): Promise<PrSnapshot>;
 	now(): Date;
 	chatFor(conversationId: string): string | null;
+	noticeChat(conversationId: string): string;
+	notice(chat: string, text: string): void;
 }) {
 	let running: Promise<void> | null = null;
+	const failing = new Map<number, { since: number; told: boolean }>();
+
+	function tellOutages(): void {
+		const due = new Map<string, Watch[]>();
+		for (const [id, outage] of failing) {
+			const watch = deps.watches.get(id);
+			if (watch?.state !== "active") {
+				failing.delete(id);
+				continue;
+			}
+			if (outage.told || deps.now().getTime() - outage.since < NOTICE_AFTER_MS) continue;
+			const chat = deps.noticeChat(watch.conversationId);
+			due.set(chat, [...(due.get(chat) ?? []), watch]);
+		}
+		for (const [chat, watches] of due) {
+			const ids = watches.map(({ id }) => id);
+			try {
+				deps.notice(chat, outageText(watches));
+				for (const id of ids) {
+					const outage = failing.get(id);
+					if (outage !== undefined) outage.told = true;
+				}
+				log.info("watch outage notice written", { conversation: chat, watches: ids });
+			} catch (err) {
+				log.error("watch outage notice failed", err, { conversation: chat, watches: ids });
+			}
+		}
+	}
+
 	async function pass(): Promise<void> {
 		let fired = false;
 		for (const watch of deps.watches.active()) {
 			if (watch.target.kind === "mailbox") continue;
+			let failed = false;
 			try {
 				let after: unknown;
 				if (watch.target.kind === "time") {
@@ -82,14 +128,21 @@ export function makeWatchObserver(deps: {
 					origin: "watch",
 				}) || fired;
 			} catch (err) {
+				failed = true;
+				if (watch.target.kind !== "time" && !failing.has(watch.id)) {
+					failing.set(watch.id, { since: deps.now().getTime(), told: false });
+				}
 				if (err instanceof BoundaryError) {
 					log.warn("watch observe skipped", err, { watch: watch.id, boundary: err.boundary });
 				} else {
 					log.error("watch observe failed", err, { watch: watch.id });
 				}
+			} finally {
+				if (!failed) failing.delete(watch.id);
 			}
 		}
 		if (fired) deps.pump();
+		tellOutages();
 	}
 	return {
 		observe(): Promise<void> {
