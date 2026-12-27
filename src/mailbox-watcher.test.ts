@@ -7,7 +7,7 @@ import { mailboxHash, type Inbox, type MailboxMessage, type MailboxReader } from
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import { startMailboxWatcher } from "./mailbox-watcher.ts";
 import { System1Error } from "./system1.ts";
-import { deferred, sleep, tmpDb, waitUntil } from "./testkit.ts";
+import { deferred, fakeTimers, tmpDb, waitUntil } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatches } from "./watches.ts";
 
@@ -366,21 +366,24 @@ test("a long outage posts one notice even when the error changes, and a new outa
 });
 
 test("an outage notice fires while a reconnect attempt hangs, and recovery posts no second notice", async () => {
+	using clock = fakeTimers();
 	const f = fixture(60_000, undefined, 40);
 	const owner = f.start();
 	const outageNotices = () => f.notices.filter((text) => text.includes("temporarily unavailable"));
 	try {
-		await waitUntil(() => f.seen().cursor()?.uid === 0, "boot scan");
+		await clock.until(() => f.seen().cursor()?.uid === 0, "boot scan", 1);
 		const hung = f.hangOpen();
 		const beforeOutage = f.attempts();
 		f.drop();
-		await hung.started;
+		let hanging = false;
+		void hung.started.then(() => { hanging = true; });
+		await clock.until(() => hanging, "a reconnect attempt hangs", 1);
 		expect(f.attempts()).toBeGreaterThan(beforeOutage);
-		await waitUntil(() => outageNotices().length === 1, "notice while attempt hangs", 1_000);
+		await clock.until(() => outageNotices().length === 1, "notice while attempt hangs", 1);
 		const scans = f.scans.length;
 		hung.release();
-		await waitUntil(() => f.scans.length > scans, "recovered");
-		await sleep(60);
+		await clock.until(() => f.scans.length > scans, "recovered", 1);
+		await clock.advance(1, 200);
 		expect(outageNotices()).toHaveLength(1);
 	} finally {
 		await owner.stop();
@@ -389,23 +392,24 @@ test("an outage notice fires while a reconnect attempt hangs, and recovery posts
 });
 
 test("a failing notice does not turn reconnects into a hot loop and is retried", async () => {
+	using clock = fakeTimers();
 	const f = fixture(60_000, undefined, 40);
 	f.failNotice(true);
 	const owner = f.start();
 	const outageNotices = () => f.notices.filter((text) => text.includes("temporarily unavailable"));
 	try {
-		await waitUntil(() => f.seen().cursor()?.uid === 0, "boot scan");
+		await clock.until(() => f.seen().cursor()?.uid === 0, "boot scan", 1);
 		const beforeOutage = f.attempts();
 		f.online(false);
-		await waitUntil(() => f.attempts() > beforeOutage, "first failed reconnect");
-		await sleep(100);
+		await clock.until(() => f.attempts() > beforeOutage, "first failed reconnect", 1);
+		await clock.advance(1, 100);
 		const attempts = f.attempts();
-		await sleep(100);
-		expect(f.attempts() - attempts).toBeLessThanOrEqual(25);
+		await clock.advance(1, 100);
+		expect(f.attempts() - attempts).toBeLessThanOrEqual(10);
 		expect(f.notices).toEqual([]);
 		f.failNotice(false);
-		await waitUntil(() => outageNotices().length === 1, "retried notice");
-		await sleep(100);
+		await clock.until(() => outageNotices().length === 1, "retried notice", 1);
+		await clock.advance(1, 200);
 		expect(outageNotices()).toHaveLength(1);
 	} finally {
 		await owner.stop();
@@ -414,15 +418,16 @@ test("a failing notice does not turn reconnects into a hot loop and is retried",
 });
 
 test("stopping during an outage before the deadline posts no notice", async () => {
+	using clock = fakeTimers();
 	const f = fixture(60_000, undefined, 100);
 	const owner = f.start();
 	try {
-		await waitUntil(() => f.seen().cursor()?.uid === 0, "boot scan");
+		await clock.until(() => f.seen().cursor()?.uid === 0, "boot scan", 1);
 		const beforeOutage = f.attempts();
 		f.online(false);
-		await waitUntil(() => f.attempts() > beforeOutage, "failed reconnect");
+		await clock.until(() => f.attempts() > beforeOutage, "failed reconnect", 1);
 		await owner.stop();
-		await sleep(150);
+		await clock.advance(1, 300);
 		expect(f.notices).toEqual([]);
 	} finally {
 		await owner.stop();

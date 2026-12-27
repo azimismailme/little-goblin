@@ -10,6 +10,7 @@ import { memoryConfigSchema } from "../config-schema.ts";
 import { summaryMessage } from "../conversation-events.ts";
 import { log } from "../log.ts";
 import { compactionSummaryId } from "../tags.ts";
+import { fakeTimers, nextTurn, waitUntil } from "../testkit.ts";
 import { HindsightClient } from "./hindsight.ts";
 import {
 	activeExchangeExcluded,
@@ -1195,6 +1196,7 @@ describe("client construction", () => {
 
 describe("worker timer", () => {
 	test("stop halts the interval; failures never escape", async () => {
+		using clock = fakeTimers();
 		let calls = 0;
 		const fakeQueue = {} as never;
 		const fakeClient = {} as never;
@@ -1205,11 +1207,11 @@ describe("worker timer", () => {
 				throw new Error("service down");
 			},
 		});
-		await Bun.sleep(25);
+		await clock.advance(5, 3);
+		expect(calls).toBe(3);
 		await w.stop();
-		const frozen = calls;
-		await Bun.sleep(20);
-		expect(calls).toBe(frozen);
+		await clock.advance(5, 5);
+		expect(calls).toBe(3);
 		await w.stop();
 	});
 
@@ -1313,8 +1315,9 @@ describe("worker timer", () => {
 	});
 
 	test("withWorkerPaused holds the timer gate — a pending row stays unclaimed mid-pause", async () => {
-		const gates = new Map<string, () => void>();
-		const parked = new Map<string, Promise<void>>();
+		using clock = fakeTimers();
+		const submitted: string[] = [];
+		const gate = Promise.withResolvers<void>();
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
@@ -1322,8 +1325,8 @@ describe("worker timer", () => {
 				if (request.method === "POST") {
 					const body = (await request.json()) as { operation_id?: unknown };
 					const op = typeof body.operation_id === "string" ? body.operation_id : "?";
-					const park = parked.get(op);
-					if (park !== undefined) await park;
+					submitted.push(op);
+					await gate.promise;
 					return Response.json({
 						success: true,
 						bank_id: "g",
@@ -1349,11 +1352,10 @@ describe("worker timer", () => {
 				timestamp: "2026-09-27T10:00:00Z",
 				content: "one",
 			});
-			parked.set(op1, new Promise<void>((resolve) => gates.set(op1, resolve)));
 			const w = startMemoryWorker(queue, client, { intervalMs: 10 });
-			await Bun.sleep(50);
-			gates.get(op1)?.();
-			await Bun.sleep(50);
+			await clock.until(() => submitted.includes(op1), "the first row reaches the service", 10);
+			gate.resolve();
+			await clock.until(() => queue.get(op1)?.state !== "pending", "the first row settles");
 			const out = await w.withWorkerPaused(async () => {
 				const op2 = queue.enqueue(client.target, {
 					id: "exchange-2",
@@ -1362,15 +1364,15 @@ describe("worker timer", () => {
 					timestamp: "2026-09-27T10:01:00Z",
 					content: "two",
 				});
-				await Bun.sleep(80);
+				await clock.advance(10, 50);
+				expect(submitted).not.toContain(op2);
 				const row2 = queue.get(op2);
 				if (!row2) throw new Error("expected row 2");
 				return { state: row2.state, op2 };
 			});
 			expect(out.state).toBe("pending");
-			await Bun.sleep(80);
-			const settled = queue.get(out.op2);
-			expect(settled?.state).toBe("submitted");
+			await clock.until(() => queue.get(out.op2)?.state === "submitted", "the second row is sent after the pause", 10);
+			expect(submitted).toContain(out.op2);
 			await w.stop();
 		} finally {
 			await server.stop();
@@ -1481,12 +1483,13 @@ describe("worker timer", () => {
 
 	test("stop() during an outage returns promptly and keeps the rows", async () => {
 		let requests = 0;
+		const answer = Promise.withResolvers<void>();
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
 			fetch: async () => {
 				requests++;
-				await Bun.sleep(10_000);
+				await answer.promise;
 				return new Response("late", { status: 500 });
 			},
 		});
@@ -1494,7 +1497,7 @@ describe("worker timer", () => {
 			const client = new HindsightClient({
 				baseUrl: `http://127.0.0.1:${server.port}`,
 				bankId: "g",
-				timeoutMs: 2_000,
+				timeoutMs: 60_000,
 			});
 			const queue = new MemoryQueue(memdb());
 			const ids: string[] = [];
@@ -1510,27 +1513,27 @@ describe("worker timer", () => {
 				);
 			}
 			const w = startMemoryWorker(queue, client, { intervalMs: 10 });
-			await Bun.sleep(50);
-			expect(requests).toBe(1);
-			const started = Date.now();
+			await waitUntil(() => requests === 1, "the first request is in flight");
 			await w.stop();
-			expect(Date.now() - started).toBeLessThan(1_000);
 			expect(requests).toBe(1);
 			for (const id of ids) expect(queue.get(id)?.state).toBe("pending");
 			expect(queue.get(ids[0]!)?.attempts).toBe(0);
 		} finally {
+			answer.resolve();
 			await server.stop(true);
 		}
 	});
 
 	test("withWorkerPaused joins the in-flight tick, not the whole outage backlog", async () => {
 		let requests = 0;
+		const first = Promise.withResolvers<void>();
+		const rest = Promise.withResolvers<void>();
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
 			fetch: async () => {
 				requests++;
-				await Bun.sleep(150);
+				await (requests === 1 ? first : rest).promise;
 				return new Response("unavailable", { status: 503 });
 			},
 		});
@@ -1550,13 +1553,19 @@ describe("worker timer", () => {
 				});
 			}
 			const w = startMemoryWorker(queue, client, { intervalMs: 10 });
-			await Bun.sleep(50);
-			const started = Date.now();
-			const seen = await w.withWorkerPaused(async () => requests);
-			expect(Date.now() - started).toBeLessThan(600);
-			expect(seen).toBeLessThanOrEqual(2);
+			await waitUntil(() => requests === 1, "the first request is in flight");
+			let paused = false;
+			const pause = w.withWorkerPaused(async () => {
+				paused = true;
+				return requests;
+			});
+			await nextTurn();
+			expect(paused).toBe(false);
+			first.resolve();
+			expect(await pause).toBe(1);
 			await w.stop();
 		} finally {
+			rest.resolve();
 			await server.stop(true);
 		}
 	});
@@ -1838,25 +1847,23 @@ describe("worker promises", () => {
 	});
 
 	test("ticks do not overlap, and stop waits for the one in flight", async () => {
+		using clock = fakeTimers();
 		let calls = 0;
-		const entered = Promise.withResolvers<void>();
 		const gate = Promise.withResolvers<boolean>();
 		const worker = startMemoryWorker({} as never, {} as never, {
 			intervalMs: 2,
 			tickFn: () => {
 				calls++;
-				entered.resolve();
 				return gate.promise;
 			},
 		});
-		await entered.promise;
-		await Bun.sleep(20);
+		await clock.advance(2, 10);
 		expect(calls).toBe(1);
 		let stopped = false;
 		const stopping = worker.stop().then(() => {
 			stopped = true;
 		});
-		await Bun.sleep(0);
+		await nextTurn();
 		expect(stopped).toBe(false);
 		gate.resolve(false);
 		await stopping;

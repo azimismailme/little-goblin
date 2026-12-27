@@ -10,7 +10,7 @@
 // ~15GB, until /tmp hit ENOSPC). The preload makes this hook global;
 // the import-time sweep below heals what killed runs leave behind.
 
-import { afterEach, beforeEach } from "bun:test";
+import { afterEach, beforeEach, jest } from "bun:test";
 import { mkdtempSync, readdirSync, rmdirSync, rmSync, statSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -191,6 +191,30 @@ export function openTestSources(conversationIds: readonly string[] = []): {
 // ---------- timing: event awaits, not guesses ----------
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => after(ms, "testkit sleep", resolve));
+
+export const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+export function fakeTimers() {
+	jest.useFakeTimers();
+	const advance = async (ms: number, times = 1): Promise<void> => {
+		for (let i = 0; i < times; i++) {
+			jest.advanceTimersByTime(ms);
+			await nextTurn();
+		}
+	};
+	return {
+		advance,
+		async until(cond: () => boolean, label: string, stepMs = 0): Promise<void> {
+			const started = process.hrtime.bigint();
+			while (!cond()) {
+				if (process.hrtime.bigint() - started > 4_000_000_000n) throw new Error(`fake timers timed out: ${label}`);
+				if (stepMs > 0) await advance(stepMs);
+				else await nextTurn();
+			}
+		},
+		[Symbol.dispose]: () => void jest.useRealTimers(),
+	};
+}
 
 /** Poll `cond` until it holds, failing loud after `timeoutMs`. */
 export async function waitUntil(
