@@ -91,7 +91,7 @@ export interface TurnToolsDeps {
 	delegateDeps(
 		conv: Conversation,
 		workdir: string,
-	): DelegateToolDeps | undefined;
+	): Omit<DelegateToolDeps, "owns"> | undefined;
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
 	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft" | "waitingDrafts">;
@@ -203,6 +203,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			const owner = direct?.botId ?? (parent === null ? null : store.bots.membership(parent)?.botId ?? null);
 			return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
 		};
+		const reaches = (target: string | null): boolean => {
+			const caller = store.bots.membership(conv.id)?.botId ?? startedAs;
+			return caller === LITTLE_GOBLIN_BOT_ID || (target !== null && programBotId(store, target) === caller);
+		};
 		const mailbox = deps.mailbox;
 		const madeWatches = new Set<number>();
 		const tools = makeTools({
@@ -279,10 +283,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				channel === "app" || channel === "telegram"
 					? {
 							programs,
-							owns: (target) => {
-								const caller = store.bots.membership(conv.id)?.botId ?? startedAs;
-								return caller === LITTLE_GOBLIN_BOT_ID || programBotId(store, target) === caller;
-							},
+							owns: reaches,
 							target: targetOf(conv),
 							programRunId: conv.programRunId,
 							...(context?.ownsScheduledRun ? { ownsScheduledRun: context.ownsScheduledRun } : {}),
@@ -338,7 +339,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					}
 				: undefined,
 			// Boot fixtures under a live gate.
-			delegate,
+			delegate: delegate === undefined
+				? undefined
+				: { ...delegate, owns: (d) => reaches(d.appConversation) },
 			// Only the approval gate's request closure — the send credential lives behind the taps.
 			mail:
 				(channel === "app" || channel === "telegram") && configRef.current.mail !== undefined

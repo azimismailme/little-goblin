@@ -105,6 +105,7 @@ function rig(): Rig {
 	lifecycles.push(lifecycle);
 	const tool = delegateTool({
 		lifecycle,
+		owns: () => true,
 		config: { harnesses: { codex: { kind: "codex" }, pi: { kind: "pi" } } },
 		pin: () => ({ address: { chatId: -100, threadId: 7 } }),
 		workspaceDir,
