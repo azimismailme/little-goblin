@@ -28,6 +28,7 @@ import type { CompactionWrite } from './conversation-events.ts';
 import { makeConversationHistory } from './conversation-history.ts';
 import type { HistoryContextRow, HistoryHit } from './conversation-history.ts';
 import { makeConversationAppList } from "./conversation-app-list.ts";
+import { makeConversationDeliveries } from "./conversation-deliveries.ts";
 import { makeConversationPrompt } from "./conversation-prompt.ts";
 import { makeConversationCompaction } from "./conversation-compaction.ts";
 import { makeConversationDelete } from "./conversation-delete.ts";
@@ -506,34 +507,7 @@ export function openStore(dbPath: string): ConversationStore {
 			return qLastReplyAnchor.get(id)?.anchor_seq ?? null;
 		},
 
-		recordDelivery(id, messageId, seq) {
-			db.run(
-				"INSERT OR REPLACE INTO telegram_deliveries (conversation_id, message_id, seq, created_at) VALUES (?, ?, ?, ?)",
-				[id, messageId, seq, new Date().toISOString()],
-			);
-		},
-
-		deliveredReplyText(chatId, messageId) {
-			const row = db
-				.query<
-					{ conversation_id: string; seq: number; role: string; data: string },
-					[number, number]
-				>(
-					`SELECT td.conversation_id, td.seq, e.role, e.data
-					 FROM telegram_deliveries td
-					 JOIN conversations c ON c.id = td.conversation_id
-					 JOIN events e ON e.conversation_id = td.conversation_id AND e.seq = td.seq
-					 WHERE c.chat_id = ? AND td.message_id = ?`,
-				)
-				.get(chatId, messageId);
-			if (!row) return null;
-			const message = parseEvent(row.conversation_id, row.seq, row.role, row.data);
-			if (message === null) return null;
-			// A textless reply is a miss too — "" would read as "nothing
-			// speakable" instead of falling back to the tapped bubble.
-			const text = messageText(message);
-			return text === "" ? null : text;
-		},
+		...makeConversationDeliveries(db, messageText),
 
 		memoryEligibility(id) {
 			const compaction = this.getCompaction(id);
