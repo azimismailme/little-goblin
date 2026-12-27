@@ -24,6 +24,7 @@ import {
 	type ToolChange,
 } from "./agent/tool-declarations.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
+import { withPromptOrder } from "./turn/prompt-order.ts";
 import { compactionSummaryId } from "./tags.ts";
 import { PendingInputs, type PendingInput, type PendingInputMode } from "./pending-input.ts";
 import { type Bump, runFence } from "./fence.ts";
@@ -108,7 +109,6 @@ import { channelOf } from "./conversation-address.ts";
 import { isOperatorChat } from "./targets.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
-import { withPromptOrder } from "./turn/prompt-order.ts";
 import { EMPTY_ANSWER_TEXT, emptyAnswerNotice } from "./turn/empty-answer.ts";
 import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";

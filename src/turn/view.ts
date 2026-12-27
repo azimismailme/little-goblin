@@ -1,6 +1,7 @@
 import { convertToModelMessages, type ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { toToolSet } from "./ai-sdk-tools.ts";
+import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
 import {
@@ -51,7 +52,6 @@ import {
 } from "../handover-message.ts";
 import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import { isBareInterruption } from "./unlanded-progress.ts";
-import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import type { SourceKind } from "../sources.ts";
 
 export interface ViewContext {
