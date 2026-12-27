@@ -99,8 +99,8 @@ export function logFiles(path: string): string[] {
 	return files;
 }
 
-function rotateFor(target: string, line: string): void {
-	if (Date.now() < rotationRetryAt) return;
+function rotateFor(target: string, line: string, now = Date.now()): void {
+	if (now < rotationRetryAt) return;
 	try {
 		const size = fileSize(target);
 		if (size === null || size === 0 || size + Buffer.byteLength(line) <= rotation.maxBytes) return;
@@ -110,7 +110,7 @@ function rotateFor(target: string, line: string): void {
 		renameSync(target, `${target}.1`);
 	} catch (err) {
 		if (isErrno(err) && err.code === "ENOTDIR") return;
-		rotationRetryAt = Date.now() + DEGRADED_WARN_INTERVAL_MS;
+		rotationRetryAt = now + DEGRADED_WARN_INTERVAL_MS;
 		warnStdout("goblin.log rotation failed — still writing to the same file", errFields(err));
 	}
 }
