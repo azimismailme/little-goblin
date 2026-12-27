@@ -1405,3 +1405,62 @@ describe("driveClaude — a reply that arrives whole", () => {
 		expect(head.text).toBe("first\n\nsecond");
 	});
 });
+
+describe("driveClaude — a model that goes silent", () => {
+	const never = new Promise<void>(() => {});
+
+	test("fails with a plain message, keeps the text and stops the CLI", async () => {
+		const { outcome, fake } = await run(
+			[
+				{ kind: "stream-text", text: "half an answer" },
+				{ kind: "hold", until: never },
+			],
+			{ silenceMs: 50 },
+		);
+		if (outcome.kind !== "failed") throw new Error("the turn did not fail");
+		expect(outcome.errorText).toStartWith("The model sent nothing for");
+		expect(isTransientTurnFailure(outcome.rawError)).toBe(false);
+		expect(JSON.stringify(outcome.partial)).toContain("half an answer");
+		expect(fake.calls).toHaveLength(1);
+		expect(fake.calls[0]?.options.abortController?.signal.aborted).toBe(true);
+	}, 2_000);
+
+	test("a slow tool does not count as silence", async () => {
+		const slow = defineTool({
+			description: "slow",
+			input: z.object({}),
+			execute: async () => {
+				await Bun.sleep(300);
+				return "done";
+			},
+		});
+		const { outcome } = await run(
+			(bridge) => [
+				{
+					kind: "tool",
+					name: "slow",
+					input: {},
+					run: (id) => bridge()!.invoke("slow", {}, { _meta: { "claudecode/toolUseId": id } }),
+				},
+				{ kind: "text", text: "finished" },
+			],
+			{ tools: { slow }, silenceMs: 100 },
+		);
+		expect(outcome.kind).toBe("ok");
+	}, 2_000);
+
+	test("events the engine has no use for still count as signs of life", async () => {
+		const wait = () => Bun.sleep(60);
+		const { outcome } = await run(
+			[
+				...Array.from({ length: 5 }, (): FakeStep[] => [
+					{ kind: "hold", until: wait() },
+					{ kind: "raw", events: [{ type: "alive" }] },
+				]).flat(),
+				{ kind: "text", text: "finished" },
+			],
+			{ silenceMs: 200 },
+		);
+		expect(outcome.kind).toBe("ok");
+	}, 5_000);
+});

@@ -21,6 +21,7 @@ import {
 	toToolSet,
 } from "./ai-sdk-tools.ts";
 import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
+import { limitModelSilence } from "../agent/model-silence.ts";
 import {
 	isContentFilter,
 	isContextOverflow,
@@ -286,6 +287,7 @@ export interface StreamDeps<M extends WireMember> {
 	signal: AbortSignal;
 	holdZeroEffectError?: boolean | undefined;
 	fallbackMisses?: ReadonlyArray<{ ref: string; reason: string }> | undefined;
+	silenceMs?: number | undefined;
 }
 
 function withInserts(
@@ -403,7 +405,7 @@ export async function driveStream<M extends WireMember>(
 	const result = streamText({
 		allowSystemInMessages: deps.step.toolsInInput === true,
 		tools: sdkTools,
-		model: filterErrorStream(deps.step.model, convId),
+		model: filterErrorStream(limitModelSilence(deps.step.model, convId, deps.silenceMs), convId),
 		instructions: deps.step.system,
 		messages: deps.messages,
 		repairToolCall: makeToolCallRepair(convId),

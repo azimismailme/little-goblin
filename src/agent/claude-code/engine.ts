@@ -58,6 +58,7 @@ import { isContextOverflow, providerFailureMessage, ProviderError } from '../pro
 import type { ProviderVerdict } from '../provider-errors.ts';
 import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings, stoppedByCaller } from '../providers.ts';
 import type { CacheRoute } from '../providers.ts';
+import { limitEventSilence, openSilenceLimit, SilentModelError } from "../model-silence.ts";
 import { claudeChildEnv } from "./auth.ts";
 import type { ClaudeStep } from "./mod.ts";
 import { promptText, safeJson, serializePrompt, serializeSteer } from "./prompt.ts";
@@ -780,7 +781,9 @@ export async function driveClaude<M extends WireMember>(
 	const steeredMessages: PromptMessage[] = [];
 	// Pushed to the CLI, not yet admitted by a `folded` acknowledgement.
 	const unacked = new Map<string, SteerBatch<M>>();
+	const silence = openSilenceLimit(deps.silenceMs);
 	const foldIntoQuery = async (): Promise<void> => {
+		silence.heard();
 		if (engineState.channel === null) return;
 		const batch = await claimSteerBatch(deps, sdkTools);
 		if (batch === null || batch.members.length === 0) return;
@@ -864,7 +867,7 @@ export async function driveClaude<M extends WireMember>(
 
 		deps.signal.addEventListener("abort", onAbort, { once: true });
 		try {
-			outer: for await (const ev of engine.query({
+			const events = engine.query({
 				prompt: serializePrompt(engineState.sentMessages),
 				steers: callChannel,
 				options: {
@@ -895,7 +898,8 @@ export async function driveClaude<M extends WireMember>(
 						});
 					},
 				},
-			})) {
+			});
+			outer: for await (const ev of limitEventSilence(events, silence, () => bridge.running(), onAbort)) {
 				deps.assertAuthority();
 				if (ev.type === "rate_limit") run.quotaResetsAt = ev.resetsAt;
 				if (ev.type === "api_retry") {
@@ -958,6 +962,7 @@ export async function driveClaude<M extends WireMember>(
 					case "api_retry":
 					case "rate_limit":
 					case "compact_boundary":
+					case "alive":
 						break;
 					case "result":
 						// The result frame is the turn-complete signal — stop
@@ -1061,7 +1066,9 @@ export async function driveClaude<M extends WireMember>(
 	const failure =
 		engineState.streamError === null
 			? null
-			: claudeProviderError(
+			: engineState.rawError instanceof SilentModelError
+				? engineState.rawError
+				: claudeProviderError(
 					engineState.streamError,
 					engineState.resultFrame,
 					run.lastAssistantError,

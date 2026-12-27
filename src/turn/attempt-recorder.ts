@@ -341,6 +341,7 @@ export function openAttemptRecorder(
 			});
 		},
 		failed(input) {
+			if (!holding && streamedTail !== "") appendTail();
 			return {
 				kind: "failed",
 				errorText: input.errorText,

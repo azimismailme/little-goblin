@@ -584,6 +584,79 @@ describe("driveStream — transient reader throws (#488)", () => {
 	});
 });
 
+describe("driveStream — a model that goes silent", () => {
+	const opened: LanguageModelV4StreamPart[] = [
+		{ type: "stream-start", warnings: [] },
+		{ type: "text-start", id: "t1" },
+		{ type: "text-delta", id: "t1", delta: "half an " },
+		{ type: "text-delta", id: "t1", delta: "answer" },
+	];
+	const open = (parts: LanguageModelV4StreamPart[]): StreamAttempt => ({
+		drive: ({ enqueue }) => {
+			for (const part of parts) enqueue(part);
+		},
+	});
+
+	test("fails with a plain message, keeps the text, runs no action twice and does not ask again", async () => {
+		let runs = 0;
+		const probe = defineTool({
+			description: "test tool",
+			input: z.object({}),
+			execute: async () => {
+				runs++;
+				return "done";
+			},
+		});
+		const model = scriptedModel([
+			toolCallStep("c1", 10),
+			open([...opened, toolCallPart("c2", "probe")]),
+			textReply("never"),
+		]);
+		const r = rig([], { step: { model: model.model, system: "test" }, tools: { probe }, silenceMs: 60 });
+		const saved: unknown[] = [];
+		r.deps.saveStep = (patch) => saved.push(patch.partial);
+		const outcome = await driveStream(r.deps);
+		if (outcome.kind !== "failed") throw new Error("the turn did not fail");
+		expect(outcome.errorText).toStartWith("The model sent nothing for");
+		expect(isTransientTurnFailure(outcome.rawError)).toBe(false);
+		expect(r.head.text).toBe("half an answer");
+		expect(JSON.stringify(saved.at(-1))).toContain("half an answer");
+		expect(runs).toBe(1);
+		expect(model.prompts).toHaveLength(2);
+	}, 2_000);
+
+	test("a request that never opens fails too", async () => {
+		const silent = {
+			...(scriptedEdge([]).model as unknown as LanguageModelV4),
+			doStream: () => new Promise<never>(() => {}),
+		} as unknown as LanguageModel;
+		const r = rig([], { step: { model: silent, system: "test" }, silenceMs: 30 });
+		const outcome = await driveStream(r.deps);
+		if (outcome.kind !== "failed") throw new Error("the turn did not fail");
+		expect(outcome.errorText).toStartWith("The model sent nothing for");
+	}, 2_000);
+
+	test("a long wait with any event in it is not silence, and a slow tool does not count", async () => {
+		const raws = Array.from({ length: 6 }, (): LanguageModelV4StreamPart => ({ type: "raw", rawValue: {} }));
+		const slow = defineTool({
+			description: "test tool",
+			input: z.object({}),
+			execute: async () => {
+				await Bun.sleep(400);
+				return "done";
+			},
+		});
+		const model = scriptedModel([
+			toolCallStep("c1", 10),
+			{ parts: [...raws, ...textReply("the answer")], delayMs: 60 },
+		]);
+		const r = rig([], { step: { model: model.model, system: "test" }, tools: { probe: slow }, silenceMs: 200 });
+		const outcome = await driveStream(r.deps);
+		expect(outcome.kind).toBe("ok");
+		expect(r.head.text).toBe("the answer");
+	}, 5_000);
+});
+
 describe("driveStream — tool and model errors keep their source", () => {
 	test("tool execution errors reach the app and log without transport relabelling", async () => {
 		const warning = spyOn(log, "warn").mockImplementation(() => {});

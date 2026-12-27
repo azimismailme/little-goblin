@@ -294,7 +294,7 @@ export function liveQuery(call: ClaudeQueryCall): AsyncIterable<ClaudeEvent> {
 			const uuids = foldedUuids(msg);
 			if (uuids !== null) yield { type: "folded", uuids };
 			const pinned = pinEvent(msg);
-			if (pinned !== null) yield pinned;
+			yield pinned ?? { type: "alive" };
 		}
 	})();
 }

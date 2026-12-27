@@ -384,6 +384,17 @@
     `TimeoutError`, before the first byte or mid-answer. It is transient.
     A caller's own time limit never reaches the retry: the transport
     retry checks the caller's signal first.
+    **A silent model ends the turn** (operator, 2026-12-27). Keep-alive
+    lines hold a connection open, so Bun's limit never ends it, and the
+    Claude CLI had no Goblin limit. After ten minutes without one event the turn fails
+    with a plain message, on every engine. It keeps the words so far, does
+    not ask again and drops a half-received tool call. Ten minutes is
+    longer than Bun's six, so a dead connection still gets its retry; the
+    tries of one step share the ten minutes. Any event from the provider
+    starts the time again, also one that carries no text (`includeRawChunks`,
+    which does not change the request). An SSE comment is not an event.
+    Time in tools does not count. `src/agent/model-silence.ts` holds the
+    number. Rejected: retrying (it could double the wait and the cost).
   - **Before first byte** — `doStream`/`doGenerate` rejects (raw
     `TypeError`, `ECONNREFUSED`). `resolveModel` wraps every model in
     a transport-retry middleware: the SDK ladder's twin (same envelope

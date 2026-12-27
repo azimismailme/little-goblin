@@ -14,6 +14,7 @@ import {
 	ProviderContentFilterError,
 } from "./provider-errors.ts";
 import { fromSdkError } from "./sdk-errors.ts";
+import { SilentModelError } from "./model-silence.ts";
 
 // Errors that reached the wire as provider stream error parts — the one
 // surface streamText's onError-retry machinery can re-dispatch (a
@@ -124,7 +125,7 @@ export function filterErrorStream(model: LanguageModel, conversation: string): L
 								}
 							} catch (error) {
 								if (cancelled) return;
-								if (!isContentFilter(fromSdkError(error))) {
+								if (!(error instanceof SilentModelError) && !isContentFilter(fromSdkError(error))) {
 									// A mid-stream drop the lane reports as a reader
 									// throw (openai-compatible, #488) joins the
 									// error-part path so streamText's step retry sees
