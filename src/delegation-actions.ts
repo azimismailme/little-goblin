@@ -164,6 +164,7 @@ export async function launch(deps: DelegationLifecycleDeps, input: LaunchInput):
 				name: d.name,
 			});
 			await notify(deps, parked, "needs input", {
+				retried: false,
 				extra: `(blocked at startup — the task hasn't been sent yet; relay a keypress with action 'answer' or attach with \`${attachHintFor(agentName)}\`)`,
 			});
 			return { kind: "parked", delegation: parked };
@@ -450,7 +451,7 @@ export async function stopByOperator(deps: DelegationLifecycleDeps, id: number):
 	// The row is already stopped and a retried stop sends nothing, so this is
 	// the notice's only chance: an unreadable report must not cost it.
 	const d = out.delegation;
-	let landed: boolean;
+	let landed: boolean | "held";
 	try {
 		landed = await notify(deps, d, "stopped", { extra: OPERATOR_STOP_NOTE });
 	} catch (err) {

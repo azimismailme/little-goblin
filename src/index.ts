@@ -541,6 +541,7 @@ async function boot() {
 		configRef,
 		auth,
 		push: appPush,
+		asks,
 		gate: system1Gate,
 		programs,
 		sources,

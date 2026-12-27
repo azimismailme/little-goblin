@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { wireDelivery } from "./delivery.ts";
+import { makeAsks } from "../asks.ts";
 import { openStore } from "../conversation.ts";
 import { openTurnJournal } from "../turn-journal.ts";
 import { openWakeStore } from "../wake-store.ts";
@@ -40,6 +41,7 @@ describe("boot delivery", () => {
 			configRef: { current: { operators: [], telegram: {} } } as never,
 			auth: {} as never,
 			push: { notifyDone: async () => false } as never,
+			asks: makeAsks(store.db, () => new Date()),
 			gate: null,
 			programs: {} as never,
 		});

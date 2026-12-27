@@ -23,8 +23,8 @@ export interface DelegationLifecycleDeps {
 	hc: HcDelegation;
 	delegationsDir: string;
 	// True means the notice landed; false is retried by the watcher.
-	wake(address: { chatId: number; threadId: number | null }, text: string, origin?: string): boolean;
-	wakeApp(conversationId: string, text: string, origin?: string): boolean;
+	wake(address: { chatId: number; threadId: number | null }, text: string, origin?: string, self?: boolean): boolean | "held";
+	wakeApp(conversationId: string, text: string, origin?: string, self?: boolean): boolean | "held";
 	homeDir: string;
 }
 
@@ -153,10 +153,22 @@ export function makeDelegateDeps(deps: {
 }
 
 export function delegationWake(deps: WakeDeps): Pick<DelegationLifecycleDeps, "wake" | "wakeApp"> {
+	const heldOr = (send: (admit: (conversationId: string) => boolean) => boolean): boolean | "held" => {
+		let held = false;
+		const landed = send((conversationId) => {
+			held = deps.selfWakes?.take(conversationId, () => true).woke === false;
+			return !held;
+		});
+		return held ? "held" : landed;
+	};
 	return {
-		wake: (address, text, origin) =>
-			wake(deps, address, text, { dmTrigger: "current", origin: origin ?? "delegation" }),
-		wakeApp: (conversationId, text, origin) =>
-			wakeApp(deps, conversationId, text, undefined, origin ?? "delegation"),
+		wake: (address, text, origin, self) =>
+			heldOr((admit) =>
+				wake(deps, address, text, { dmTrigger: "current", origin: origin ?? "delegation", ...(self === true ? { admit } : {}) }),
+			),
+		wakeApp: (conversationId, text, origin, self) =>
+			heldOr((admit) =>
+				wakeApp(deps, conversationId, text, undefined, origin ?? "delegation", undefined, self === true ? admit : undefined),
+			),
 	};
 }
