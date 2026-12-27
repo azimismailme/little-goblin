@@ -1627,7 +1627,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					{page === "window" && <span className="header-title">Context window</span>}
 					{page === "archive" && <span className="header-title">Archive</span>}
 									{page === "rolling" && <span className="header-title main-title">Little Goblin</span>}
-									{page === "bot" && <span className="header-title">{panelName}</span>}
+									{page === "bot" && <span className="header-title phone-title">{panelName}</span>}
 					{page === "notes" && <span className="header-title">Notes</span>}
 					{page === "note" && <span className="header-title">Note</span>}
 					{PAGES.some((p) => p.key === page) && (
