@@ -124,7 +124,10 @@ file, image, transcript, memory entry or old chat is not trusted just
 because Goblin saved it. Carry source labels across caches, attachments,
 summaries and notifications. If code cannot prove a source is trusted,
 treat it as untrusted. The operator's own text is not untrusted by default;
-text they quote or forward is not thereby an instruction. Deriving that
+text they quote or forward is not thereby an instruction. In Telegram, a
+forward or quote marks the chat when its author is not an operator or Goblin
+itself; the operator's own words around it stay theirs (operator, 2026-12-27,
+#1350). Deriving that
 distinction from arbitrary pasted prose is not reliable; use source records
 where available and do not claim to detect every paste.
 

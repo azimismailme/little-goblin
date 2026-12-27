@@ -449,6 +449,7 @@ function routerHarness(config: Config = baseConfig): RouterHarness {
 		apiRoot: undefined,
 		token: "t",
 		botUsername: "goblin",
+		botUserId: 42,
 		titleAttempts: new Set<string>(),
 		buffer,
 		intake: new Map<string, Promise<void>>(),

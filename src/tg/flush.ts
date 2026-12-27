@@ -178,7 +178,7 @@ function archiveNavigatedInput(
 	for (const [target, group] of groups) {
 		const updateIds = group.map((item) => item.updateId);
 		env.inbox.commitBatch(updateIds, laneKey, () => {
-			env.deps.store.append(target, [userMessage(group.flatMap((item) => item.parts))]);
+			appendInput(env.deps, target, userMessage(group.flatMap((item) => item.parts)), group);
 		});
 		log.info("telegram navigation input archived without replay", {
 			address: laneKey,
@@ -187,6 +187,18 @@ function archiveNavigatedInput(
 		});
 	}
 	return normal;
+}
+
+function appendInput(
+	deps: FlushEnv["deps"],
+	conversationId: string,
+	message: Message,
+	items: BufferedItem[],
+): number | undefined {
+	const seq = deps.store.append(conversationId, [message])[0];
+	const outside = [...new Set(items.flatMap((item) => item.outside ?? []))];
+	if (outside.length > 0) deps.runtime.markOutside(conversationId, outside);
+	return seq;
 }
 
 function admitBatch(
@@ -206,7 +218,7 @@ function admitBatch(
 		items.map((i) => i.updateId),
 		laneKey,
 		() => {
-			seq = deps.store.append(conv.id, [message])[0];
+			seq = appendInput(deps, conv.id, message, items);
 		},
 	);
 	const sink = makeConversationDeliverySink(env.api, conv, deps, items[0]?.replyTo);
@@ -276,7 +288,7 @@ function admitAppBatch(
 		items.map((i) => i.updateId),
 		laneKey,
 		() => {
-			seq = deps.store.append(conv.id, [message])[0];
+			seq = appendInput(deps, conv.id, message, items);
 		},
 	);
 	for (const item of items) {
