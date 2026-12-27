@@ -815,7 +815,7 @@ its lane job; a model change legitimately makes the next turn's cache cold.
 An open composer follows a change made elsewhere (#1115): the live chat
 list carries each chat's stored model and thinking level, and the composer
 re-reads its config when they change. It waits while the operator's own
-change is saving.
+change is saving. The memory toggle does the same.
 
 **Switch feedback rides the wire, not just the log (ruling 2026-11-13, #529).**
 The config PATCH response adds `appliesFrom: "next-turn"` whenever a turn is
@@ -1612,7 +1612,8 @@ history; nothing acts on them.
 **The chat shows what was written (operator, 2026-12-25, #1244).** The record
 draws the words written before the restart, the line "Interrupted · Goblin
 restarted before it finished", and Retry. The line also shows when nothing
-was written. That bare record is for the operator only: the model view skips
+was written, and under a message that a restart cut before its turn began.
+That bare record is for the operator only: the model view skips
 it, so the next request is the same as without it. Records from before this
 change have no words to draw, so they show the line and keep their fold.
 
@@ -1622,9 +1623,15 @@ so a second crash neither loses it nor rings twice. Like every other ring,
 a push that a device's push service refuses is logged and tried once more
 about a minute later, only to the devices still missing it; accepted: a send
 that arrived but whose answer was lost may ring that device twice. A child agent, a guest
-chat and a scheduled program run do not ring here: they have their own
-notice. A turn the operator stopped just before the restart is recorded as
-Stopped and does not ring.
+chat and a scheduled run in a chat of its own do not ring here: they have
+their own notice. A scheduled run in an existing chat rings here, because its
+alert is silent. A turn the operator stopped just before the restart is
+recorded as Stopped and does not ring. A message stopped before its turn
+began gets no record and no ring.
+
+A reply that landed just before a crash rings after the start, with the same
+key as the push the crash cut off, so a device that already rang does not
+ring again. No push goes out for a chat the operator has read since.
 
 ## Archiving (ruling 2026-10-09)
 

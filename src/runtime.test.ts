@@ -12,7 +12,7 @@ import {
 } from "@ai-sdk/provider";
 import type { LanguageModel } from "ai";
 import { defineTool, type Tools } from "./tool.ts";
-import type { Message, MessageChunk } from "./message.ts";
+import type { JSONObject, Message, MessageChunk } from "./message.ts";
 import { z } from "zod";
 import type { AuthStore } from "./auth.ts";
 import { listCalls, newestTurnCall, openCacheObservation } from "./cache-observation.ts";
@@ -81,7 +81,7 @@ import { prefixInstruction } from "./agent/compaction.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
-import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
+import type { ScriptCall, ScriptedModel, ScriptPart } from "./testkit/turn-script.ts";
 import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 const engines = [sdkScript, claudeScript] as const;
@@ -4531,6 +4531,178 @@ function steeringSetup(script: ScriptedModel, gate?: Promise<void>, modalities?:
 	});
 }
 
+describe("a queued input withdrawn while a turn runs", () => {
+	const REASON = "Not run: program \"Inbox\" was paused before its turn started. Do not run that request.";
+	const probeCall = (toolCallId: string): ScriptCall => ({
+		kind: "reply",
+		parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId }],
+	});
+	const answer = (text: string): ScriptCall => ({ kind: "reply", parts: [{ type: "text", text }] });
+	const fireSink = () => {
+		const state: { reason: string | null } = { reason: null };
+		return { state, sink: Object.assign(new RecordingSink(), { withdrawn: () => state.reason }) };
+	};
+	const noticeCount = (r: Rig) =>
+		r.store.history(r.conv.id).filter((message) => message.role === "system" && JSON.stringify(message).includes("Not run: program")).length;
+
+	for (const make of engines) {
+		test(`${engineName(make)}: it never joins, skips no tool call, and leaves one line`, async () => {
+			const script = make();
+			script.script(
+				{
+					kind: "reply",
+					parts: [
+						{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "first" },
+						{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "second" },
+					],
+				},
+				answer("done"),
+			);
+			const fire = fireSink();
+			let executions = 0;
+			const store = openStore(tmpDb("goblin-rt-withdrawn-"));
+			const journal = openTurnJournal(store.db);
+			const r = rig({
+				script,
+				store,
+				deps: { turnJournal: journal },
+				tools: {
+					probe: defineTool({
+						description: "test tool",
+						input: z.object({}),
+						execute: async () => {
+							executions++;
+							if (executions === 1) {
+								submit(r, "paused program event", fire.sink);
+								fire.state.reason = REASON;
+							}
+							return "ok";
+						},
+					}),
+				},
+			});
+			try {
+				const head = submit(r, "head");
+				const headSeq = lastUserSeq(r.store, r.conv.id)!;
+				expect(await head.done).toEqual({ kind: "completed" });
+				expect(await fire.sink.done).toEqual({ kind: "fenced", withdrawn: true });
+				await drain(r);
+				expect(executions).toBe(2);
+				expect(script.requests().join("\n")).not.toContain("paused program event");
+				expect(noticeCount(r)).toBe(1);
+				const runs = store.db.query<{ run_id: string }, []>("SELECT run_id FROM turn_runs").all();
+				expect(runs).toHaveLength(1);
+				expect(journal.get(runs[0]!.run_id)!.ownedInputSeqs).toEqual([headSeq]);
+			} finally {
+				await r.runtime.shutdown();
+				r.store.close();
+			}
+		});
+	}
+
+	test("a message the operator typed after it still joins, and later prompts keep the prefix", async () => {
+		const script = sdkScript();
+		script.script(probeCall("first"), probeCall("second"), answer("done"), answer("next answer"), answer("last answer"));
+		const fire = fireSink();
+		let typed: RecordingSink | undefined;
+		let executions = 0;
+		const r = rig({
+			script,
+			tools: {
+				probe: defineTool({
+					description: "test tool",
+					input: z.object({}),
+					execute: async () => {
+						executions++;
+						if (executions === 1) {
+							submit(r, "paused program event", fire.sink);
+							typed = submit(r, "typed by the operator");
+							fire.state.reason = REASON;
+						} else {
+							fire.state.reason = null;
+						}
+						return "ok";
+					},
+				}),
+			},
+		});
+		try {
+			expect(await submit(r, "head").done).toEqual({ kind: "completed" });
+			expect(await typed!.done).toEqual({ kind: "completed" });
+			expect(await fire.sink.done).toEqual({ kind: "fenced", withdrawn: true });
+			await drain(r);
+			expect(await submit(r, "next question").done).toEqual({ kind: "completed" });
+			expect(await submit(r, "last question").done).toEqual({ kind: "completed" });
+			const requests = script.requests();
+			expect(requests).toHaveLength(5);
+			expect(requests[1]).toContain("typed by the operator");
+			for (const running of requests.slice(0, 3)) expect(running).not.toContain("paused program event");
+			for (let i = 1; i < requests.length; i++) {
+				expect(requests[i]!.startsWith(requests[i - 1]!.slice(0, -1))).toBe(true);
+			}
+			expect(requests[3]!.indexOf("Do not run that request")).toBeGreaterThan(requests[3]!.indexOf("paused program event"));
+			expect(noticeCount(r)).toBe(1);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("it stays out of a turn that resumes after a failed fold", async () => {
+		const script = sdkScript();
+		script.script(
+			probeCall("first"),
+			{ ...probeCall("second"), usage: { input: 5_000, output: 1 } } as ScriptCall,
+			answer("done"),
+			answer("next answer"),
+		);
+		const fire = fireSink();
+		let executions = 0;
+		const r = rig({
+			script,
+			step: { contextWindow: 8_000 },
+			tools: {
+				probe: defineTool({
+					description: "test tool",
+					input: z.object({}),
+					execute: async () => {
+						executions++;
+						if (executions === 1) return "ok";
+						submit(r, "paused program event", fire.sink);
+						fire.state.reason = REASON;
+						return "y".repeat(30_000);
+					},
+				}),
+			},
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 8_000,
+					summarize: async () => {
+						throw new Error("summarizer down");
+					},
+				},
+			},
+		});
+		try {
+			seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+			expect(await submit(r, "head").done).toEqual({ kind: "completed" });
+			expect(await fire.sink.done).toEqual({ kind: "fenced", withdrawn: true });
+			await drain(r);
+			expect(await submit(r, "next question").done).toEqual({ kind: "completed" });
+			const requests = script.requests();
+			expect(requests).toHaveLength(4);
+			expect(requests[2]).not.toContain("paused program event");
+			for (let i = 1; i < requests.length; i++) {
+				expect(requests[i]!.startsWith(requests[i - 1]!.slice(0, -1))).toBe(true);
+			}
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+});
+
 describe("steering", () => {
 	test("a steer behind a follow-up folds before the reply; the follow-up runs next", async () => {
 		const gate = deferred<void>();
@@ -4763,6 +4935,96 @@ describe("steering", () => {
 			r.store.close();
 		}
 	});
+
+	const failedCalls = {
+		"a tool that throws": {
+			call: { type: "tool-call", toolName: "probe", input: { q: "x" } },
+			text: "fetch failed: file missing",
+			input: { q: "x" },
+		},
+		"an unknown tool": {
+			call: { type: "tool-call", toolName: "network_probe", input: { q: "x" } },
+			text: "Model tried to call unavailable tool 'network_probe'. Available tools: probe.",
+			input: { q: "x" },
+		},
+		"arguments of the wrong type": {
+			call: { type: "tool-call", toolName: "probe", input: { q: ["network"] } },
+			text: 'Invalid input for tool probe: AI_TypeValidationError: Type validation failed: Value: {"q":["network"]}.',
+			input: { q: ["network"] },
+		},
+		"streamed arguments of the wrong type": {
+			call: { type: "tool-call", toolName: "probe", input: {}, rawInput: '{"q":["network"]}' },
+			text: 'Invalid input for tool probe: AI_TypeValidationError: Type validation failed: Value: {"q":["network"]}.',
+			input: { q: ["network"] },
+		},
+		"arguments that are not JSON": {
+			call: { type: "tool-call", toolName: "probe", input: {}, rawInput: '{"q":"network' },
+			text: 'Invalid input for tool probe: AI_JSONParseError: JSON parsing failed: Text: {"q":"network.',
+			input: {},
+		},
+		"arguments that are JSON null": {
+			call: { type: "tool-call", toolName: "probe", input: {}, rawInput: "null" },
+			text: "Invalid input for tool probe: AI_TypeValidationError: Type validation failed: Value: null.",
+			input: {},
+		},
+	} satisfies Record<string, { call: ScriptPart; text: string; input: JSONObject }>;
+	const failedCallRoutes: Record<string, Partial<ModelStep>> = {
+		"live tool list": {},
+		"Codex tools in input": { toolsInInput: true },
+		"frozen tool list": {
+			frozenToolsJson: JSON.stringify([
+				{ name: "probe", type: "function", description: "probe", inputSchema: { type: "object" } },
+			]),
+		},
+	};
+	for (const [route, step] of Object.entries(failedCallRoutes)) {
+		for (const [shape, failed] of Object.entries(failedCalls)) {
+			test(`${shape} keeps the previous turn's last request as the next prefix: ${route}`, async () => {
+				const script = sdkScript();
+				script.script(
+					{ kind: "reply", parts: [failed.call] },
+					{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+					{ kind: "reply", parts: [{ type: "text", text: "next" }] },
+				);
+				const r = rig({
+					script,
+					step,
+					tools: {
+						probe: defineTool({
+							description: "probe",
+							input: z.object({ q: z.string() }),
+							execute: async () => {
+								throw new Error("fetch failed: file missing");
+							},
+						}),
+					},
+				});
+				try {
+					const first = submit(r, "start");
+					expect(await first.done).toEqual({ kind: "completed" });
+					await drain(r);
+					const next = submit(r, "continue");
+					expect(await next.done).toEqual({ kind: "completed" });
+					await drain(r);
+					const requests = script.callOptions().map(
+						(options) => JSON.parse(options) as {
+							prompt: { role: string; content: { type: string; input?: unknown; output?: { type: string; value: string } }[] }[];
+						},
+					);
+					const last = requests[1]!.prompt;
+					expect(JSON.stringify(requests[2]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
+					const parts = last.filter((m) => m.role !== "system").flatMap((m) => m.content);
+					const output = parts.find((part) => part.type === "tool-result")?.output;
+					expect(output?.type).toBe("error-text");
+					expect(output?.value.startsWith(failed.text)).toBe(true);
+					expect(parts.find((part) => part.type === "tool-call")?.input).toEqual(failed.input);
+				} finally {
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+		}
+	}
 
 	test("a loop warning keeps the previous turn's last request as the next prefix", async () => {
 		const script = sdkScript();

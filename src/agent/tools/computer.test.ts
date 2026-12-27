@@ -4,7 +4,7 @@
 // interrupted-act rule (a failure is reported once, never retried).
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -165,8 +165,13 @@ describe("computer tools", () => {
 	});
 
 	test("a sign-in check that refuses after the capture withholds the captured state and frame", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-frame-"));
+		const frame = join(dir, "frame.png");
 		const { desktops } = stubDesktops({
-			screenshot: async () => ({ id: "obs-shot", path: "/nonexistent/frame.png", bytes: ONE_PIXEL_PNG }),
+			screenshot: async () => {
+				writeFileSync(frame, ONE_PIXEL_PNG);
+				return { id: "obs-shot", path: frame, bytes: ONE_PIXEL_PNG };
+			},
 		});
 		let checks = 0;
 		const tools = computerTools({
@@ -190,6 +195,8 @@ describe("computer tools", () => {
 		const shot = await exec(tools.screenshot, {}) as Record<string, unknown>;
 		expect(shot["error"]).toContain("captures are off");
 		expect(checks).toBe(4);
+		expect(existsSync(frame)).toBe(false);
+		rmSync(dir, { recursive: true, force: true });
 	});
 
 	test("act binds the observation id and the conversation holder; rejects unknown tools", async () => {
@@ -226,6 +233,31 @@ describe("computer tools", () => {
 			app: "chromium",
 			url: "https://example.com",
 		});
+	});
+
+	test.each([
+		["act", { observation_id: "obs-1", tool: "click", args: {} }],
+		["launch", { observation_id: "obs-1" }],
+	] as const)("%s hands the call's abort signal to the claim and the input, and a stop rejects the call", async (name, input) => {
+		const controller = new AbortController();
+		const seen: unknown[] = [];
+		const { desktops } = stubDesktops({
+			claim: async (_name, _holder, opts) => {
+				seen.push(opts?.abortSignal);
+				return {} as DesktopRow;
+			},
+			act: async (_name, _holder, _obs, _action, opts) => {
+				seen.push(opts?.abortSignal);
+				controller.abort();
+				opts?.abortSignal?.throwIfAborted();
+				return { result: {} };
+			},
+		});
+		const tool = computerTools(deps(desktops))[name];
+		if (tool === undefined || isHosted(tool)) throw new Error("tool not mounted");
+		const err = await Promise.resolve(tool.execute(input, { toolCallId: "t1", abortSignal: controller.signal })).catch((e: unknown) => e);
+		expect(seen).toEqual([controller.signal, controller.signal]);
+		expect(err).toBe(controller.signal.reason);
 	});
 
 	test("a refused claim reports the error and never reaches the desktop op", async () => {
