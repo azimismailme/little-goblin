@@ -45,7 +45,9 @@ Rulings:
   no retry burn — so a restarting process does not consume catch-ups it
   cannot deliver; the scan the attach kicks re-evaluates the same due
   row under the normal lateness/coalescing rules. This is not a failed
-  submit — the failed-submit accounting above is unchanged.
+  submit — the failed-submit accounting above is unchanged. Mail matches
+  for such a target are held the same way, before the paid injection
+  check: the checkpoint stays, so they fire once Telegram is back.
 - **Schedule retry is a bounded in-process ladder** (2026-10-13):
   schedule is the one trigger with no retry middle ground (webhook has
   the caller, mail the checkpoint), so only a fire whose turn died
@@ -127,6 +129,11 @@ Rulings:
   transaction, and `withdraw` cancels a waiting proposal. Both leave
   one card or none, so "make it 6:30 instead" cannot leave two
   approvable schedules.
+  A custom bot's
+  tool reaches only programs whose chat belongs to that bot, and only its
+  own waiting proposals for them; any other id answers as if it did not
+  exist. Little Goblin reaches all of them
+  ([decision](decisions/bots-and-side-chats.md)).
 - **The scheduler is an in-process ticker** — systemd covers crashes;
   one owner per store, stop terminal, a restarted owner gets a fresh
   retry generation (late completions from a dead one cannot arm retries
@@ -185,7 +192,8 @@ chat. The program setting `runMode` is `chat` or `fresh`; app programs
 switched to `fresh` at deploy, new app programs default to it unless they
 are reminders, and Telegram targets stay on `chat`. A fresh run's chat is
 hidden from the chat list, copies model, thinking and persona from the
-pinned chat (or app defaults), joins the pinned chat's bot as a side chat,
+pinned chat (or app defaults), starts off the record when the program's chat
+is off the record or gone, joins the pinned chat's bot as a side chat,
 and is titled `<program name> · <scheduled minute>`. Its fire text carries
 the charter, the previous run's outcome (or none), and says the run has its
 own chat. Webhook and mail fires still land in the pinned chat. A retry of
@@ -211,8 +219,9 @@ entry. Once that transaction commits, the alert rings
 the operator's devices with generic text (2026-12-21, #1191), so a quiet
 run's news arrives with the app closed. A chat run rings only when it never
 started (failed to submit, skipped as late): a turn that ended, even a forced
-or cut-off one, rang or was stopped on purpose, so its alert does not ring
-again. Retrying a notice cannot rerun the task.
+one, rang or was stopped on purpose, and one cut by a restart rings as an
+[interrupted turn](app.md#interrupted-turns-ruling-2026-11-16-594), so its
+alert does not ring again. Retrying a notice cannot rerun the task.
 The notice names the program (its name when the notice is delivered, plus
 its id), gives the scheduled time in the server zone, and links the run's
 chat when `publicUrl` is set. A program deleted before delivery is called
@@ -242,7 +251,7 @@ reply on the run row so a restart cannot lose it, and posts no model turn
 and no second ring (the bot's own turn already rang). The run row also
 keeps the chat the turn ran in: the bot name, the off-the-record check, the
 outside marks and the link all read that chat, never the bot's newest one, so
-a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. A fire still waiting behind another turn checks its program again when the chat reaches it: paused or deleted, it does not run, and a line in the chat says so. That line is
+a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. A fire still waiting behind another turn checks its program again when the chat reaches it: paused or deleted, it does not run, and a line in the chat says so. A mail or webhook fire makes the same check before it joins a running turn; the line then comes when that turn ends, so the turn's prompt does not change. That line is
 the only notice: a withdrawn run raises no alert. Nothing shows for
 `no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
 the Rolling chat, Little Goblin's own chats, a bot that no longer owns the

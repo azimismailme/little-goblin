@@ -53,7 +53,15 @@ function fakeRow(over: Partial<DesktopRow> = {}): DesktopRow {
 	};
 }
 
-function rig(over: Partial<Desktops>, workspace = mkdtempSync(join(tmpdir(), "goblin-dt-"))) {
+type CaptureGate = NonNullable<DesktopToolDeps["browserSignins"]>["captureGate"];
+
+const REFUSED = "captures are off until the page is clear: another task's sign-in session is on this desktop. Ask the operator to take over.";
+
+function rig(
+	over: Partial<Desktops>,
+	workspace = mkdtempSync(join(tmpdir(), "goblin-dt-")),
+	captureGate: CaptureGate = async () => ({ ok: true }),
+) {
 	dirs.push(workspace);
 	const calls: { name: string; args: unknown[] }[] = [];
 	const rec =
@@ -89,9 +97,25 @@ function rig(over: Partial<Desktops>, workspace = mkdtempSync(join(tmpdir(), "go
 		catFile: rec("catFile", async () => ({ data: new TextEncoder().encode("desk-bytes") })),
 		...over,
 	};
-	const deps: DesktopToolDeps = { conversation: CONV, workspace, desktops };
+	const deps: DesktopToolDeps = { conversation: CONV, workspace, desktops, browserSignins: { captureGate } };
 	return { tool: desktopTool(deps), calls, workspace };
 }
+
+describe("desktop tool stop", () => {
+	test.each([
+		["allocate", { action: "new", name: "d1" }],
+		["claim", { action: "claim", name: "d1" }],
+		["release", { action: "release", name: "d1" }],
+		["handoff", { action: "handoff", name: "d1", to_holder: "operator" }],
+		["reserve", { action: "reserve", name: "d1", reserved: true }],
+	] as const)("%s receives the call's abort signal", async (method, input) => {
+		const { tool, calls } = rig({});
+		const abortSignal = new AbortController().signal;
+		await tool.execute(input, { toolCallId: "t1", abortSignal });
+		expect(calls.map((c) => c.name)).toEqual([method]);
+		expect(calls[0]!.args.at(-1)).toEqual({ abortSignal });
+	});
+});
 
 describe("desktopInputSchema", () => {
 	test("accepts every action's valid shape", () => {
@@ -146,6 +170,66 @@ describe("desktop tool", () => {
 		expect(out.observation_id).toBe("obs-1");
 		expect(String(out.path)).toContain("shot-1.png");
 		expect(out.bytes).toBeUndefined();
+	});
+
+	test("shot and export are refused before any capture while a sign-in is held, on that desktop only", async () => {
+		const asked: string[] = [];
+		const { tool, calls, workspace } = rig({}, undefined, async (conversation, desktop) => {
+			asked.push(`${conversation}:${desktop}`);
+			return desktop === "d1" ? { ok: false, reason: REFUSED } : { ok: true };
+		});
+		expect(await tool.execute!({ action: "shot", name: "d1" }, opts)).toEqual({ error: REFUSED });
+		expect(await tool.execute!({ action: "export", name: "d1", from: "/home/desk/page.pdf" }, opts)).toEqual({ error: REFUSED });
+		expect(calls).toEqual([]);
+		expect(asked).toEqual([`${CONV}:d1`, `${CONV}:d1`]);
+		expect(existsSync(join(workspace, "desktop-out"))).toBe(false);
+		expect(await tool.execute!({ action: "shot", name: "d2" }, opts)).toMatchObject({ observation_id: "obs-1" });
+	});
+
+	test("a sign-in filled during a shot or export withholds it and leaves no file", async () => {
+		const workspace = mkdtempSync(join(tmpdir(), "goblin-dt-"));
+		const frame = join(workspace, "frame.png");
+		let held = false;
+		const { tool } = rig({
+			screenshot: async () => {
+				writeFileSync(frame, "frame");
+				held = true;
+				return { id: "obs-1", path: frame, bytes: new Uint8Array([1]) };
+			},
+			catFile: async () => {
+				held = true;
+				return { data: new TextEncoder().encode("page") };
+			},
+		}, workspace, async () => held ? { ok: false, reason: REFUSED } : { ok: true });
+		expect(await tool.execute!({ action: "shot", name: "d1" }, opts)).toEqual({ error: REFUSED });
+		expect(existsSync(frame)).toBe(false);
+		held = false;
+		expect(await tool.execute!({ action: "export", name: "d1", from: "/home/desk/page.pdf" }, opts)).toEqual({ error: REFUSED });
+		expect(existsSync(join(workspace, "desktop-out"))).toBe(false);
+	});
+
+	test("a sign-in check that fails after the capture leaves no file", async () => {
+		const workspace = mkdtempSync(join(tmpdir(), "goblin-dt-"));
+		const frame = join(workspace, "frame.png");
+		let checks = 0;
+		const { tool } = rig({
+			screenshot: async () => {
+				writeFileSync(frame, "frame");
+				return { id: "obs-1", path: frame, bytes: new Uint8Array([1]) };
+			},
+		}, workspace, async () => {
+			if (++checks === 2) throw new Error("hold lookup failed");
+			return { ok: true };
+		});
+		await expect(tool.execute!({ action: "shot", name: "d1" }, opts)).rejects.toThrow("hold lookup failed");
+		expect(existsSync(frame)).toBe(false);
+	});
+
+	test("export never hands out a leftover capture file from inside the desktop", async () => {
+		const { tool, calls } = rig({});
+		const out = await tool.execute!({ action: "export", name: "d1", from: "/var/run/desk/.shot-1766800000000.png" }, opts);
+		expect(out).toEqual({ error: "export refused: that is a desktop capture file. Use shot instead." });
+		expect(calls).toEqual([]);
 	});
 
 	test("claim always acts as this conversation — never as the operator", async () => {

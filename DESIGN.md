@@ -26,9 +26,13 @@ action requests have shipped, with an off switch; #1012 tracks the rest.
 
 A turn captures its conversation's epoch at admission; a later epoch fences
 it. Only a cancellation bumps the epoch — stop, `/new` and navigation,
-deletion, shutdown, a guest persona change — and it ends the live
+deletion, a guest persona change — and it ends the live
 turn in the same call ([`Runtime.fence`](src/runtime.ts),
-[`Runtime.stop`](src/runtime.ts)), on both engines. Settings such as
+[`Runtime.stop`](src/runtime.ts)), on both engines. Shutdown cancels the
+running work but keeps the epoch, so a waiting wake or approval is still
+valid at the next start, as after a crash. The closed runtime refuses its own
+late writes ([`runtime-restart.test.ts`](src/runtime-restart.test.ts)).
+Settings such as
 `/voice` and `/memory on|off` are flag writes: they apply to the next reply,
 and a streaming reply finishes in the mode it started in (operator,
 2026-11-20, #820). [`module-boundaries.test.ts`](src/module-boundaries.test.ts)
@@ -73,6 +77,9 @@ the provider actually cached; see
 Goblin records mid-turn inserts on the landed reply and replays them at the
 same step in the next view; history saved before this change keeps its old
 rendering (#968, #969).
+The model reads a failed tool call the same way during the turn and in every
+later prompt: the plain error message, and `{}` for arguments that are not a
+JSON object or array (#1281).
 
 [Frozen tools](GLOSSARY.md) are owned by
 [`frozen-tools.ts`](src/agent/frozen-tools.ts): it stamps a chat's first
