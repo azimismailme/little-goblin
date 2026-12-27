@@ -84,6 +84,44 @@ export function programRunHomeChat(db: Database, runId: number): string | null {
 	return row?.home ?? null;
 }
 
+const noticeRouteSchema = z.object({
+	home: z.string().nullable(),
+	name: z.string().nullable(),
+	bot_name: z.string().nullable(),
+});
+
+export function programNoticeRoute(db: Database, programId: number): { home: string | null; label: string } | null {
+	const row = db
+		.query<unknown, [number]>(
+			`WITH route AS (
+				SELECT p.name, p.target, ${appRollDestinationOf("p.target")} AS home_candidate,
+					${offRecordSql("p.target")} IS 0 AS on_record
+				FROM programs p WHERE p.id = ?
+			)
+			SELECT ${homeChatSql("route.home_candidate")} AS home,
+				CASE WHEN route.on_record THEN route.name END AS name,
+				CASE WHEN route.on_record THEN ${customBotSql("route.target")} END AS bot_name
+			FROM route`,
+		)
+		.get(programId);
+	if (row === null) return null;
+	const { home, name, bot_name } = noticeRouteSchema.parse(row);
+	const shown = plainName(name ?? "");
+	const bot = plainName(bot_name ?? "");
+	const owner = bot === "" ? "program" : `${bot}'s program`;
+	return { home, label: shown === "" ? `${owner} #${programId}` : `${owner} "${shown}" (#${programId})` };
+}
+
+function offRecordSql(chat: string): string {
+	return `(SELECT MAX(c.memory_excluded) FROM conversations c
+			 WHERE c.id = ${chat} OR c.id GLOB ${chat} || ':*')`;
+}
+
+function customBotSql(chat: string): string {
+	return `(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
+			 WHERE bc.conversation_id = ${chat} AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}')`;
+}
+
 const ALERT_DETAIL = `WITH ran AS (
 		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
 			COALESCE(r.chat_id, p.target) AS ran_in,
@@ -95,10 +133,8 @@ const ALERT_DETAIL = `WITH ran AS (
 		WHERE a.run_id = ?
 	), alert AS (
 		SELECT ran.*,
-			(SELECT MAX(c.memory_excluded) FROM conversations c
-			 WHERE c.id = ran.ran_in OR c.id GLOB ran.ran_in || ':*') IS 0 AS on_record,
-			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
-			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name,
+			${offRecordSql("ran.ran_in")} IS 0 AS on_record,
+			${customBotSql("ran.ran_in")} AS bot_name,
 			${homeChatSql("ran.home_candidate")} AS home
 		FROM ran
 	)
