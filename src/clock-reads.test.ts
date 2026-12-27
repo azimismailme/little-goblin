@@ -123,10 +123,11 @@ const FROZEN: Readonly<Record<string, number>> = {
 	"src/claude-sessions.ts": 1,
 	"src/conversation-fork.ts": 1,
 	"src/conversation-history.ts": 1,
+	"src/conversation-prompt.ts": 1,
 	"src/conversation-rolling.ts": 2,
 	"src/conversation-settings.ts": 2,
 	"src/conversation-transcript.ts": 2,
-	"src/conversation.ts": 3,
+	"src/conversation.ts": 2,
 	"src/delegation-actions.ts": 2,
 	"src/delegation-watcher.ts": 1,
 	// 4: openDelegations settles legacy pre-T3 rows at a `now = new Date()`
