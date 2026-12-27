@@ -2969,6 +2969,15 @@ button.pathchip:hover svg {
 .composer:focus-within {
 	border-color: color-mix(in oklab, var(--app-fg) 22%, transparent);
 }
+@media (prefers-color-scheme: light) {
+	.composer {
+		background: var(--app-gray-50);
+		border-color: var(--app-control-border);
+	}
+	.composer:focus-within {
+		border-color: color-mix(in oklab, var(--app-fg) 45%, transparent);
+	}
+}
 @media (max-height: 240px) {
 	main > header:has(+ .player-bar),
 	main > header:has(+ .chat),
@@ -5015,6 +5024,9 @@ button.pathchip:hover svg {
 	margin-left: auto;
 	white-space: nowrap;
 }
+.card > .pk-list:empty {
+	display: none;
+}
 .card > .pk-list {
 	max-height: min(24rem, 50dvh);
 	overflow-y: auto;
@@ -5673,6 +5685,7 @@ a.pill {
 	padding: 0.75rem;
 	border: 1px solid var(--app-divider);
 	border-radius: 10px;
+	background: var(--app-gray-50);
 }
 .prompt-review-heading {
 	display: flex;
@@ -9448,6 +9461,9 @@ button.link:hover {
 	letter-spacing: 0;
 	color: var(--app-fg);
 	margin: 1.75rem 0.1rem 0.15rem;
+}
+.settings .set-h2:has(+ .card) {
+	margin-bottom: 0.55rem;
 }
 .settings .set-purpose {
 	margin: 0 0.1rem 0.55rem;
