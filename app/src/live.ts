@@ -66,6 +66,7 @@ export interface LiveTiming {
 	firstEventMs: number;
 	byteMs: number;
 	retryMs: number;
+	readMs: number;
 }
 
 const DEFAULT_TIMING: LiveTiming = {
@@ -75,6 +76,7 @@ const DEFAULT_TIMING: LiveTiming = {
 	firstEventMs: 10_000,
 	byteMs: 40_000,
 	retryMs: 10_000,
+	readMs: 30_000,
 };
 
 interface TopicRun<T> {
@@ -459,8 +461,10 @@ export class LiveStore {
 		top.inFlight = true;
 		top.seen = top.changes;
 		const seq = ++top.seq;
+		const read = new AbortController();
+		const limit = setTimeout(() => read.abort(), this.timing.readMs);
 		try {
-			const res = await requestMeta<LiveData[K]>(this.token, TOPIC_PATH[t]);
+			const res = await requestMeta<LiveData[K]>(this.token, TOPIC_PATH[t], { signal: read.signal });
 			if (seq !== top.seq) return;
 			top.inFlight = false;
 			top.lastFailed = false;
@@ -468,8 +472,12 @@ export class LiveStore {
 			top.held = res.version;
 			this.setState(t, { data: res.data, error: null });
 			this.maybeFetch(t);
-		} catch (err) {
+		} catch (cause) {
 			if (seq !== top.seq) return;
+			const err = read.signal.aborted
+				? new ApiError(0, "Goblin took too long to answer", undefined, cause)
+				: cause;
+			if (read.signal.aborted) console.warn("app list read timed out", { topic: t });
 			top.inFlight = false;
 			top.lastFailed = true;
 			if (err instanceof ApiError && err.status === 401) top.unauthorized = true;
@@ -479,6 +487,8 @@ export class LiveStore {
 			});
 			this.maybeFetch(t);
 			this.scheduleRetry(t);
+		} finally {
+			clearTimeout(limit);
 		}
 	}
 
