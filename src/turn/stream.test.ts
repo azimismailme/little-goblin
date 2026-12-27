@@ -642,6 +642,29 @@ describe("driveStream — tool and model errors keep their source", () => {
 		);
 	});
 
+	test("a tool that throws a value without text fails only that call", async () => {
+		const probe = defineTool({
+			description: "test tool",
+			input: z.object({}),
+			execute: async () => {
+				throw Object.create(null);
+			},
+		});
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "c1" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "handled" }] },
+		);
+		const r = rig([], { step: script.step() as ModelStep });
+		r.deps.tools = { probe };
+
+		expect((await driveStream(r.deps)).kind).toBe("ok");
+		const last = JSON.parse(script.requests()[1]!) as { role: string; content: { output?: unknown }[] }[];
+		expect(last.filter((m) => m.role === "tool").flatMap((m) => m.content.map((part) => part.output))).toEqual([
+			{ type: "error-text", value: "unknown error" },
+		]);
+	});
+
 	test("model transport errors still use the plain-language message", async () => {
 		const r = rig([new TypeError("fetch failed")]);
 
