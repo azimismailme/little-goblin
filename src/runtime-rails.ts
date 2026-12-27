@@ -15,8 +15,8 @@ import type { ContextOverflowError, TurnRecovery } from './turn/overflow.ts';
 import type { RunRecord } from "./turn/run-record.ts";
 import type { TurnDone } from "./turn/sink.ts";
 import type { TurnState } from "./turn/state.ts";
-import { emitChunk } from './turn/stream.ts';
-import type { LiveChunks } from './turn/stream.ts';
+import { emitChunk } from './turn/live-wire.ts';
+import type { LiveChunks } from './turn/live-wire.ts';
 import type { ToolAuthority } from "./turn/tool-authority.ts";
 import { replyFromWire, STOPPED_CAUSE } from "./turn/unlanded-progress.ts";
 import type { TurnJournal } from "./turn-journal.ts";
@@ -85,10 +85,10 @@ export async function journalFaultRail(a: AttemptScope, fault: unknown): Promise
 export async function fencedRail(a: AttemptScope, err: unknown): Promise<AttemptOutcome> {
 	a.controller.abort();
 	log.info("turn fenced", { conversation: a.convId, epoch: a.snapshot.epoch, error: String(err) });
-	a.announcePreRunFailure(err);
 	if (a.shuttingDown()) {
 		a.record.leaveRunning();
 	} else {
+		a.announcePreRunFailure(err);
 		a.record.recordUnlandedProgress(
 			{ kind: "aborted", cause: fencedCause(a) },
 			await replyFromWire(a.live.chunks),
@@ -141,10 +141,10 @@ export async function overflowRail(
 			await replyFromWire(a.live.chunks),
 		);
 	}
-	a.announcePreRunFailure(err);
 	if (outcome.kind === "fenced" && a.shuttingDown()) {
 		a.record.leaveRunning();
 	} else {
+		a.announcePreRunFailure(err);
 		a.record.stampRun(
 			outcome.kind === "fenced" ? "fenced" : "error",
 			outcome.kind === "fenced" ? "undelivered" : "failed",

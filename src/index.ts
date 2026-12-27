@@ -76,10 +76,11 @@ import { openNotes } from "./notes.ts";
 import { makePodman } from "./podman.ts";
 import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
-import { deliverProgramAlerts } from "./program-alert-delivery.ts";
+import { deliverProgramAlerts, postProgramNotice } from "./program-alert-delivery.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
 import { requireRetiredProjects } from "./project-retirement.ts";
+import { restoreCutInstalls } from "./skill-decisions.ts";
 import { wireReviewer } from "./reviewer-wiring.ts";
 import { Runtime } from "./runtime.ts";
 import { makeSandboxes, openSandboxes, warnIfStranded } from "./sandboxes.ts";
@@ -106,7 +107,7 @@ import {
 } from "./tg/notify.ts";
 import { postProgramApproval } from "./tg/program-approval.ts";
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
-import { appendInterruptedProgress, ringCutChats } from "./turn/unlanded-progress.ts";
+import { appendInterruptedProgress, appendUnstartedInterruption, ringCutChats } from "./turn/unlanded-progress.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
@@ -143,6 +144,11 @@ try {
 log.info("home lock acquired", { pid: process.pid, home });
 
 async function boot() {
+	restoreCutInstalls({
+		workspaceDir: paths.workspace(),
+		skillsDir: paths.skills(),
+		proposedDir: paths.skillsProposed(),
+	});
 	ensureHomeLayout();
 	// /api/*/status reports from this — uptime and the boot timestamp.
 	const startedAt = new Date().toISOString();
@@ -213,6 +219,7 @@ async function boot() {
 	// transcript even though the process never got to say so.
 	const turnJournal = openTurnJournal(store.db, {
 		onInterrupted: (run, calls) => appendInterruptedProgress(store, run, calls),
+		onUnstarted: (conversationId, inputSeqs) => appendUnstartedInterruption(store, conversationId, inputSeqs),
 		modelCallId: (conversationId) => newestTurnCall(store.db, conversationId),
 	});
 	const wakeStore = openWakeStore(store.db);
@@ -893,19 +900,12 @@ async function boot() {
 		fire: (program, hits, checkpoint, now) =>
 			fireMail(delivery.firingDeps, program, hits, checkpoint, now),
 		notify: makeMailNoticeRouter({
-			sendTelegram: (address, text) => {
-				const api = attach.api();
-				if (api === null) {
-					log.warn(
-						telegramEnabled
-							? "mail outage notice skipped — telegram channel unavailable"
-							: "mail outage notice skipped — telegram channel disabled",
-						{ chat: address.chatId, thread: address.threadId },
-					);
-					return Promise.resolve();
-				}
-				return sendMailNotice(api, address, text);
-			},
+			sendTelegram: (address, text) => sendMailNotice(attach.api(), address, text),
+			postApp: (programId, say) => postProgramNotice({
+				store,
+				config: () => configRef.current,
+				emitHistory: (id) => runtime.emitConversationHistory(id),
+			}, programId, say),
 		}),
 	});
 

@@ -126,6 +126,7 @@ function fakeEngine(opts?: {
 	existingDirs?: Set<string>;
 	rootDirs?: Set<string>;
 	windows?: Array<{ pid: number; app_name: string; z_index: number }>;
+	windowState?: () => unknown;
 }) {
 	const containers = new Map<string, FakeContainer>();
 	let boot = 0;
@@ -428,7 +429,7 @@ function fakeEngine(opts?: {
 			const reply = args.includes("list_windows")
 				? { windows: opts?.windows ?? [{ pid: 100, app_name: "Chromium", z_index: 5 }] }
 				: args.includes("get_window_state")
-					? { elements: [{ role: "button", label: "b" }] }
+					? (opts?.windowState?.() ?? { elements: [{ role: "button", label: "b" }] })
 					: { status: "done", effect: "unverifiable" };
 			controller?.enqueue(new TextEncoder().encode(failed ? (opts?.failCuaStdout ?? "") : JSON.stringify(reply)));
 			controller?.close();
@@ -481,6 +482,7 @@ function rig(
 	config?: Partial<DesktopsConfig>,
 	driverTimeoutMs?: number,
 	liftLock?: (name: string) => Promise<void>,
+	browserChannel?: (container: string) => BrowserChannel,
 ) {
 	const root = mkdtempSync(join(tmpdir(), "goblin-desk-shots-"));
 	const store = openDesktops(tmpdb());
@@ -489,6 +491,7 @@ function rig(
 		store,
 		...(driverTimeoutMs === undefined ? {} : { driverTimeoutMs }),
 		...(liftLock === undefined ? {} : { liftLock }),
+		...(browserChannel === undefined ? {} : { browserChannel }),
 		config: () => ({
 			...desktopsConfigSchema.parse({}),
 			image: IMAGE,
@@ -982,6 +985,124 @@ describe("desktops pool", () => {
 			expect(engine.execCalls.some((a) => a.includes("mkdir") || a.includes("cp"))).toBe(false);
 		},
 	);
+
+	const LAUNCH = { kind: "launch", app: "chromium", url: "https://example.test/login" } as const;
+	const inputs = [["click", CLICK], ["launch", LAUNCH]] as const;
+	test.each(inputs.flatMap(([kind, action]) => (["call", "lane", "preflight"] as const).map((wait) => [kind, wait, action] as const)))(
+		"a %s cancelled at the %s sends no input and keeps its observation",
+		async (_kind, wait, action) => {
+			const engine = fakeEngine();
+			const peers: ReturnType<typeof browserTransport>[] = [];
+			const { desktops, store } = rig(engine, undefined, undefined, undefined, () => {
+				const peer = browserTransport(LAUNCH.url);
+				peers.push(peer);
+				return new BrowserChannel(peer);
+			});
+			const name = "d1";
+			await desktops.allocate(name);
+			await desktops.claim(name, RUN_A);
+			const shot = await desktops.screenshot(name);
+			const entered = Promise.withResolvers<void>();
+			const gate = Promise.withResolvers<void>();
+			const inspect = engine.podman.inspect.bind(engine.podman);
+			engine.podman.inspect = async (...args) => {
+				entered.resolve();
+				await gate.promise;
+				return inspect(...args);
+			};
+			const controller = new AbortController();
+			if (wait === "call") controller.abort();
+			const first = wait === "lane" ? desktops.claim(name, RUN_A) : undefined;
+			const pending = desktops.act(name, RUN_A, shot.id, action, { abortSignal: controller.signal }).catch((err: unknown) => err);
+			if (wait !== "call") await entered.promise;
+			controller.abort();
+			gate.resolve();
+			expect(await pending).toBe(controller.signal.reason);
+			await first;
+			expect(engine.cuaInputs).toHaveLength(0);
+			expect(peers).toHaveLength(0);
+			expect(store.get(name)).toMatchObject({ lastObsId: shot.id, lastObsUsed: false });
+			await desktops.act(name, RUN_A, shot.id, CLICK);
+			expect(engine.cuaInputs).toHaveLength(1);
+		},
+	);
+
+	test.each([
+		["Target.setAutoAttach", [], false],
+		["Target.createTarget", ["Target.createTarget"], true],
+	] as const)("a launch cancelled while the browser answers %s never opens the page", async (during, sent, used) => {
+		const engine = fakeEngine();
+		const controller = new AbortController();
+		const peer = browserTransport(LAUNCH.url);
+		const write = peer.write.bind(peer);
+		peer.write = (data) => {
+			const ok = write(data);
+			if (peer.sent.at(-1)?.method === during) controller.abort();
+			return ok;
+		};
+		const { desktops, store } = rig(engine, undefined, undefined, undefined, () => new BrowserChannel(peer));
+		await desktops.allocate("d1");
+		await desktops.claim("d1", RUN_A);
+		const shot = await desktops.screenshot("d1");
+		const err = await desktops.act("d1", RUN_A, shot.id, LAUNCH, { abortSignal: controller.signal }).catch((e: unknown) => e);
+		expect(controller.signal.aborted).toBe(true);
+		expect(err).toBe(controller.signal.reason);
+		expect(peer.sent.map((r) => r.method).filter((m) => m === "Target.createTarget" || m === "Page.navigate")).toEqual([...sent]);
+		expect(store.get("d1")).toMatchObject({ lastObsId: shot.id, lastObsUsed: used });
+	});
+
+	test("input already sent when cancellation lands still finishes and reports", async () => {
+		const gate = Promise.withResolvers<void>();
+		const engine = fakeEngine({ execGate: gate.promise });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, RUN_A);
+		const shot = await desktops.screenshot(name);
+		const controller = new AbortController();
+		const acting = desktops.act(name, RUN_A, shot.id, CLICK, { abortSignal: controller.signal });
+		await waitFor("the click reached the driver", () => engine.cuaInputs.length === 1);
+		controller.abort();
+		gate.resolve();
+		expect((await acting).result).toMatchObject({ status: "done" });
+		expect(store.get(name)!.lastObsUsed).toBe(true);
+	});
+
+	const heldChanges: Array<[string, (d: Desktops, opts: { abortSignal: AbortSignal }) => Promise<unknown>]> = [
+		["claim", (d, opts) => d.claim("d1", RUN_B, opts)],
+		["release", (d, opts) => d.release("d1", RUN_A, opts)],
+		["handoff", (d, opts) => d.handoff("d1", RUN_A, RUN_B, opts)],
+		["reserve", (d, opts) => d.reserve("d1", true, opts)],
+		["allocate", (d, opts) => d.allocate("d2", opts)],
+	];
+	test.each(heldChanges)("a %s cancelled while it waits changes nothing", async (op, change) => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		if (op !== "claim") await desktops.claim(name, RUN_A);
+		const before = store.get(name)!;
+		const entered = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const inspect = engine.podman.inspect.bind(engine.podman);
+		engine.podman.inspect = async (...args) => {
+			entered.resolve();
+			await gate.promise;
+			return inspect(...args);
+		};
+		const controller = new AbortController();
+		const first = op === "claim" || op === "allocate" ? undefined : desktops.screenshot(name);
+		const pending = change(desktops, { abortSignal: controller.signal }).catch((err: unknown) => err);
+		await entered.promise;
+		controller.abort();
+		gate.resolve();
+		expect(await pending).toBe(controller.signal.reason);
+		await first;
+		expect(store.get(name)).toMatchObject({
+			leaseKind: before.leaseKind,
+			leaseId: before.leaseId,
+			leaseExpiresAt: before.leaseExpiresAt,
+			reserved: before.reserved,
+		});
+		expect(store.get("d2")).toBeNull();
+		expect(engine.containers.has(containerNameForDesktop("d2"))).toBe(false);
+	});
 
 	test("an import cancelled after staging removes its stage without writing the destination", async () => {
 		const engine = fakeEngine();
@@ -1950,6 +2071,83 @@ describe("network off survives a restart", () => {
 	});
 });
 
+describe("a desktop whose creation was cut", () => {
+	const never = <T>(): Promise<T> => new Promise<T>(() => {});
+
+	async function cut(at: "create" | "networkDisconnect", max = 1) {
+		const engine = fakeEngine();
+		const { desktops, store } = rig(engine, { max });
+		const real = { create: engine.podman.create, networkDisconnect: engine.podman.networkDisconnect };
+		const reached = new Promise<void>((resolve) => {
+			engine.podman[at] = () => {
+				resolve();
+				return never();
+			};
+		});
+		void desktops.allocate("d1");
+		await reached;
+		Object.assign(engine.podman, real);
+		const next = makeDesktops({
+			podman: engine.podman,
+			store,
+			config: () => ({ ...desktopsConfigSchema.parse({}), image: IMAGE, max }),
+			shotsRoot: mkdtempSync(join(tmpdir(), "goblin-desk-shots-")),
+			networkName: NETWORK,
+		});
+		return { engine, store, desktops: next, guest: () => engine.containers.get(containerNameForDesktop("d1")) };
+	}
+
+	for (const call of ["allocate", "claim"] as const) {
+		test(`comes back with its network off on ${call}`, async () => {
+			const { desktops, guest } = await cut("networkDisconnect");
+			expect(guest()!.networks.has(NETWORK)).toBe(true);
+
+			if (call === "allocate") await desktops.allocate("d1");
+			else await desktops.claim("d1", RUN_A);
+
+			expect(guest()!.networks.has(NETWORK)).toBe(false);
+			expect(desktops.get("d1")!.network).toBe(false);
+			expect(desktops.list().map((row) => row.name)).toEqual(["d1"]);
+			await expect(desktops.allocate("d1")).rejects.toThrow(/already exists/);
+		});
+	}
+
+	test("holds its place in the pool while its container exists, and can be destroyed", async () => {
+		const { desktops, guest } = await cut("networkDisconnect");
+
+		await expect(desktops.allocate("d2")).rejects.toThrow(/pool is full.*d1/s);
+		await desktops.destroy("d1", RUN_A);
+		expect(guest()).toBeUndefined();
+		await desktops.allocate("d2");
+
+		expect(desktops.list().map((row) => row.name)).toEqual(["d2"]);
+	});
+
+	test("is no desktop when its container never appeared", async () => {
+		const { desktops } = await cut("create");
+
+		expect(desktops.list()).toEqual([]);
+		expect(desktops.get("d1")).toBeNull();
+		await expect(desktops.claim("d1", RUN_A)).rejects.toThrow(/no desktop named d1/);
+		await expect(desktops.reserve("d1", true)).rejects.toThrow(/no desktop named d1/);
+		await expect(desktops.destroy("d1", RUN_A)).rejects.toThrow(/no desktop named d1/);
+		await desktops.allocate("d2");
+
+		expect(desktops.list().map((row) => row.name)).toEqual(["d2"]);
+		await expect(desktops.allocate("d1")).rejects.toThrow(/pool is full/);
+	});
+
+	test("is made as new by the next allocate when its container never appeared", async () => {
+		const { desktops, guest } = await cut("create");
+
+		const { note } = await desktops.allocate("d1");
+
+		expect(note).toBe("created a new desktop (network off)");
+		expect(guest()!.networks.has(NETWORK)).toBe(false);
+		expect(desktops.list().map((row) => row.name)).toEqual(["d1"]);
+	});
+});
+
 describe("observation id persistence", () => {
 	test("lastObsId survives a store reopen — act still binds after a restart", async () => {
 		const engine = fakeEngine({ varyFrames: true });
@@ -1974,6 +2172,136 @@ describe("observation id persistence", () => {
 		// recorded frame to a different boot.
 		expect(d2.get("a")!.bootGen).not.toBeNull();
 		await d2.act("a", RUN_A, shot.id, CLICK);
+	});
+});
+
+describe("observation lifetime", () => {
+	test("a newer observation of either kind retires an unused older one", async () => {
+		const { desktops, store, name } = await fresh(fakeEngine({ varyFrames: true }));
+		await desktops.claim(name, RUN_A);
+		const shot = await desktops.screenshot(name);
+		const state = await desktops.inspect(name);
+		await expect(desktops.act(name, RUN_A, shot.id, CLICK)).rejects.toThrow(/stale/);
+		const newest = await desktops.screenshot(name);
+		await expect(desktops.act(name, RUN_A, state.id, CLICK)).rejects.toThrow(/stale/);
+		expect([shot.id, state.id, newest.id].map((id) => id.split(":").slice(0, 2))).toEqual([
+			[name, "1"],
+			[name, "2"],
+			[name, "3"],
+		]);
+		expect(basename(shot.path)).toBe(`${store.get(name)!.createdAt}-1-${shot.id.split(":")[2]}.png`);
+		await desktops.act(name, RUN_A, newest.id, CLICK);
+	});
+
+	test("the used observation and the renewed lease are stored in one write before input is sent", async () => {
+		const gate = Promise.withResolvers<void>();
+		const engine = fakeEngine({ execGate: gate.promise });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, RUN_A);
+		const shot = await desktops.screenshot(name);
+		const short = Date.now() + 5_000;
+		store.put({ ...store.get(name)!, leaseExpiresAt: short });
+		const writes: Array<{ used: boolean; renewed: boolean }> = [];
+		const put = store.put.bind(store);
+		store.put = (row) => {
+			writes.push({ used: row.lastObsUsed, renewed: row.leaseExpiresAt !== short });
+			put(row);
+		};
+		const acting = desktops.act(name, RUN_A, shot.id, CLICK);
+		await waitFor("the act parked at the driver", () => engine.streamCalls.some((c) => c.includes("click")));
+
+		expect(writes).toEqual([
+			{ used: false, renewed: false },
+			{ used: true, renewed: true },
+		]);
+		expect(store.get(name)).toMatchObject({ lastObsId: shot.id, lastObsUsed: true });
+		gate.resolve();
+		await acting;
+		expect(writes).toHaveLength(2);
+	});
+
+	test("a used observation and the action it carried are still remembered after a restart", async () => {
+		const engine = fakeEngine();
+		const dbPath = tmpdb();
+		const shotsRoot = mkdtempSync(join(tmpdir(), "goblin-desk-shots-"));
+		const open = () =>
+			makeDesktops({
+				podman: engine.podman,
+				store: openDesktops(dbPath),
+				config: () => ({ ...desktopsConfigSchema.parse({}), image: IMAGE }),
+				shotsRoot,
+				networkName: NETWORK,
+			});
+		const before = open();
+		await before.allocate("a");
+		await before.claim("a", RUN_A);
+		const shot = await before.screenshot("a");
+		await before.act("a", RUN_A, shot.id, CLICK);
+		before.close();
+
+		const after = open();
+		await expect(after.act("a", RUN_A, shot.id, CLICK)).rejects.toThrow(/stale/);
+		const same = await after.screenshot("a");
+		await expect(after.act("a", RUN_A, same.id, CLICK)).rejects.toThrow(/identical action/);
+		after.close();
+	});
+
+	test("a hand-off passes the unused observation to the new holder", async () => {
+		const { desktops, name } = await fresh(fakeEngine());
+		await desktops.claim(name, RUN_A);
+		const shot = await desktops.screenshot(name);
+		await desktops.handoff(name, RUN_A, RUN_B);
+		await expect(desktops.act(name, RUN_A, shot.id, CLICK)).rejects.toThrow(/controlled by run b/);
+		await desktops.act(name, RUN_B, shot.id, CLICK);
+	});
+
+	test("inspect compares the window picture when there is one, not the rest of the state", async () => {
+		let state = { screenshot: "one", tick: 1 };
+		const { desktops, name } = await fresh(fakeEngine({ windowState: () => state }));
+		await desktops.claim(name, RUN_A);
+		await desktops.act(name, RUN_A, (await desktops.inspect(name)).id, CLICK);
+
+		state = { screenshot: "one", tick: 2 };
+		const samePicture = await desktops.inspect(name);
+		await expect(desktops.act(name, RUN_A, samePicture.id, CLICK)).rejects.toThrow(/identical action/);
+
+		state = { screenshot: "two", tick: 2 };
+		await desktops.act(name, RUN_A, (await desktops.inspect(name)).id, CLICK);
+	});
+
+	test.each(["stopped", "rebooted"] as const)("a %s desktop forgets the last action with the frame", async (how) => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, RUN_A);
+		await desktops.act(name, RUN_A, (await desktops.screenshot(name)).id, CLICK);
+		const container = engine.containers.get(containerNameForDesktop(name))!;
+		if (how === "stopped") container.running = false;
+		else container.startedAt = "boot-elsewhere";
+
+		const shot = await desktops.screenshot(name);
+
+		expect(store.get(name)).toMatchObject({ shotSeq: 2, lastActSig: null, lastActFrameHash: null });
+		await desktops.act(name, RUN_A, shot.id, CLICK);
+	});
+
+	test("a failed network-off clears the observation and the last action but keeps the sequence", async () => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.setNetwork(name, true);
+		await desktops.claim(name, RUN_A);
+		await desktops.act(name, RUN_A, (await desktops.screenshot(name)).id, CLICK);
+		engine.flags.failDisconnect = true;
+
+		await expect(desktops.setNetwork(name, false)).rejects.toThrow(/disconnect failed/);
+
+		expect(store.get(name)).toMatchObject({
+			lastObsId: null,
+			lastObsUsed: false,
+			lastObsHash: null,
+			lastActSig: null,
+			lastActFrameHash: null,
+			shotSeq: 1,
+		});
 	});
 });
 

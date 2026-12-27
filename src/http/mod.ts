@@ -3,7 +3,7 @@ import type { Program, ProgramsStore } from "../programs.ts";
 import type { System1Client } from "../system1.ts";
 import type { DelegationsStore } from "../delegations.ts";
 import { log } from "../log.ts";
-import { readBodyCapped, serveInjectionCheck } from "./check.ts";
+import { isLoopbackHost, readBodyCapped, serveInjectionCheck } from "./check.ts";
 import { serveAppDist } from "./app-dist.ts";
 import { capBody } from "./app-shared.ts";
 import { compressJson } from "./compress.ts";
@@ -48,6 +48,12 @@ export function isLoopback(addr: string | undefined): boolean {
 	return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 }
 
+const PROXY_HEADER = /^(?:forwarded|via|x-real-ip|x-forwarded-.+|tailscale-.+)$/i;
+
+function cameThroughProxy(req: Request): boolean {
+	return !isLoopbackHost(req) || [...req.headers.keys()].some((name) => PROXY_HEADER.test(name));
+}
+
 // A /hook/ pathname is the webhook credential itself — logs record the
 // route, never the token (design/programs.md → Webhooks).
 export function redactHookPath(pathname: string): string {
@@ -85,6 +91,12 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 	const hookLastFired = new Map<number, number>();
 	const serveClient = (req: Request, rel: string) =>
 		serveAppDist(rel, deps.appDistDir, req.headers.get("accept-encoding"));
+
+	async function serveApp(req: Request, rel: string): Promise<Response> {
+		const res = await serveClient(req, rel);
+		res.headers.set("content-security-policy", "frame-ancestors 'self'");
+		return res;
+	}
 
 	async function handleHook(req: Request, token: string): Promise<Response> {
 		const t0 = Date.now();
@@ -191,17 +203,17 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 			return deps.appApi(req, url);
 		}
 		if (url.pathname === "/app") {
-			return serveClient(req, "");
+			return serveApp(req, "");
 		}
 		if (parseAppPath(url.pathname) !== null) {
-			return serveClient(req, "");
+			return serveApp(req, "");
 		}
 		if (/^\/app\/[cpn]\//.test(url.pathname)) {
 			// An id route with a malformed id is a 404, never an asset lookup.
 			return Response.json({ error: "not found" }, { status: 404 });
 		}
 		if (url.pathname.startsWith("/app/")) {
-			return serveClient(req, url.pathname.slice("/app/".length));
+			return serveApp(req, url.pathname.slice("/app/".length));
 		}
 		if (
 			url.pathname === "/t" ||
@@ -253,8 +265,9 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 			// Loopback only: this answers the release script's idle wait on
 			// this box; the network never sees which lanes are running.
 			const address = server.requestIP(req)?.address;
-			if (!isLoopback(address)) {
-				log.warn("runtime busy refused — not loopback", { path: url.pathname });
+			const proxied = cameThroughProxy(req);
+			if (!isLoopback(address) || proxied) {
+				log.warn("runtime busy refused — not loopback", { path: url.pathname, proxied });
 				return Response.json({ error: "loopback only" }, { status: 403, headers: NO_STORE });
 			}
 			if (req.method !== "GET") {

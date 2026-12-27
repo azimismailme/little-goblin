@@ -1259,6 +1259,38 @@ describe("post-submit accounting (trigger-owned)", () => {
 		expect(after.nextRun).toBe(program.nextRun);
 	});
 
+	test("a Telegram mail fire while the channel is off is held unscored, then fires once Telegram is back", async () => {
+		const h = harness();
+		const program = h.deps.programs.create({
+			name: "bank watch",
+			mailFilter: "from:bank",
+			charter: "c",
+			address: { chatId: 1, threadId: null },
+		});
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		let checks = 0;
+		h.deps.checkMail = {
+			decide: async () => {
+				checks++;
+				return { answers: { injection: 0, severity: 0 }, inputTokens: null, cost: null };
+			},
+		};
+		const attached = h.deps.delivery!;
+		delete h.deps.delivery;
+		const poll = () => fireMail(h.deps, h.deps.programs.get(program.id)!, [hit("m1")], "120", new Date());
+		await poll();
+		await poll();
+		expect(checks).toBe(0);
+		expect(h.submitted).toHaveLength(0);
+		expect(h.deps.programs.get(program.id)).toMatchObject({ mailHistoryId: "100", lastRun: null });
+		h.deps.delivery = attached;
+		await poll();
+		expect(checks).toBe(1);
+		expect(h.submitted).toHaveLength(1);
+		expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("120");
+		await closeSinks(h);
+	});
+
 	test("a failed mail fire holds the checkpoint and marks nothing ran", async () => {
 		const h = harness();
 		h.deps.runtime = deadRuntime();
@@ -1798,6 +1830,7 @@ describe("fresh program runs", () => {
 			runMode: "chat" | "fresh";
 			mailFilter: string | null;
 			hookHash: string | null;
+			charter: string;
 		}> = {},
 	) {
 		const pinned = h.store.resolve(appAddress("pinned"), "/w");
@@ -2017,6 +2050,40 @@ describe("fresh program runs", () => {
 		const text = submittedText(h, 0);
 		expect(text).toContain("blocked — (reason withheld: that run's chat can't be checked)");
 		expect(text).not.toContain("Missing access");
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+	});
+
+	test("a fresh run of an off-the-record chat's program stays off the record", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h, { charter: "Check the zanzibar budget." });
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		fireScheduled(h.deps, program, new Date());
+		const chat = h.deps.programs.runs.latest(program.id)?.conversationId;
+		if (chat == null) throw new Error("fresh run has no chat");
+		expect(h.store.get(chat)?.memoryExcluded).toBe(true);
+		h.store.append(chat, [userMessage([{ type: "text", text: submittedText(h, 0) }])]);
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		h.store.setMeta(chat, { memoryExcluded: false });
+		expect(h.store.searchHistory("zanzibar", 10)).toHaveLength(1);
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+	});
+
+	test.each([
+		["the pinned chat", true],
+		["only the newer roll", false],
+	] as const)("after a roll, a fresh run follows the chat its program is pinned to: %s is off the record", async (which, excluded) => {
+		const h = harness();
+		const pinned = h.store.rollApp(config);
+		const program = h.deps.programs.create(
+			{ name: "rolled", cron: "* * * * *", charter: "Check it.", address: { target: pinned.id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const newer = h.store.rollApp(config);
+		h.store.setMeta(which === "the pinned chat" ? pinned.id : newer.id, { memoryExcluded: true });
+		fireScheduled(h.deps, program, new Date());
+		const chat = h.deps.programs.runs.latest(program.id)?.conversationId;
+		if (chat == null) throw new Error("fresh run has no chat");
+		expect(h.store.get(chat)?.memoryExcluded).toBe(excluded);
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 	});
 
