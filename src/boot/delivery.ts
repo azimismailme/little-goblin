@@ -7,10 +7,12 @@ import type { AppPush } from "../app-push.ts";
 import type { AuthStore } from "../auth.ts";
 import type { ConfigRef } from "../config.ts";
 import type { TtsConfig } from "../config-schema.ts";
+import { channelOf } from "../conversation-address.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { isHandoverCard } from "../handover-message.ts";
 import type { ProgramsStore } from "../programs.ts";
 import type { Runtime } from "../runtime.ts";
+import { withdrawnFire } from "../scheduler.ts";
 import type { SchedulerDeps } from "../scheduler.ts";
 import type { SourceStore } from "../sources.ts";
 import type { System1Client } from "../system1.ts";
@@ -89,15 +91,23 @@ export function wireDelivery(deps: DeliveryDeps): Delivery {
 		wakes: deps.wakes,
 		journal: deps.journal,
 		runtime: deps.runtime,
-		sinkFor: (conv, trigger) => isHandoverCard(trigger.parts)
-			? appMediaSink(conv.id, { append: (messages, opts) => deps.store.append(conv.id, messages, opts) })
-			: sinkFor(wakeDeps, conv),
+		sinkFor: (conv, trigger, { program }) => {
+			if (isHandoverCard(trigger.parts)) {
+				return appMediaSink(conv.id, { append: (messages, opts) => deps.store.append(conv.id, messages, opts) });
+			}
+			const sink = sinkFor(wakeDeps, conv);
+			if (program !== undefined) sink.withdrawn = () => withdrawnFire(deps.programs, program);
+			return sink;
+		},
+		holds: (conv, { program }) =>
+			program !== undefined && channelOf(conv.id) !== "app" && wakeDeps.delivery === undefined,
 		deferStart: true,
 	});
 	// The scheduler rides the SAME wakeDeps object — a spread here
 	// would snapshot delivery/bell before the telegram attach lands.
 	const firingDeps: SchedulerDeps = Object.assign(wakeDeps, {
 		programs: deps.programs,
+		wakes: deps.wakes,
 		...(deps.sources === undefined ? {} : { sources: deps.sources }),
 		// The System One gate doubles as the watcher-event scorer
 		// (fail-open) — unscored absent.

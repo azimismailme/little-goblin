@@ -18,6 +18,9 @@ import { openSources } from "./sources.ts";
 import type { JournalStatus } from "./turn-journal.ts";
 import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 
+const firedProgramSchema = z.object({ id: z.number().int(), name: z.string() });
+export type FiredProgram = z.infer<typeof firedProgramSchema>;
+
 export type WakeState = "pending" | "claimed" | "settled" | "failed";
 
 export interface DevelopmentInput {
@@ -63,6 +66,7 @@ export interface WakeRecord {
 	text: string;
 	events: { eventId: number; sourceKey: string }[];
 	watchHandoverRoots?: string[];
+	program?: FiredProgram;
 }
 
 export interface ReconcilePlan {
@@ -102,6 +106,7 @@ const eventRefSchema = z.object({
 	text: z.string(),
 	kind: z.string(),
 	handover_roots: z.string().nullable(),
+	program: z.string().nullable(),
 });
 
 // The appended event's data envelope, as conversation.ts writes it.
@@ -121,7 +126,8 @@ export interface WakeStore {
 	/** Record one development; a duplicate source key is a no-op that
 	 *  returns the existing event. Joins the conversation's pending wake
 	 *  or opens one — all in one transaction. */
-	record(input: DevelopmentInput, options?: { separate: true }): { eventId: number; wakeId: number; created: boolean };
+	record(input: DevelopmentInput, options?: { separate: true; messageId?: string }): { eventId: number; wakeId: number; created: boolean };
+	recordAppended(input: DevelopmentInput, messageId: string, append: () => void): WakeRecord | null;
 	get(wakeId: number): WakeRecord | null;
 	/** Pending wakes, oldest first (optionally one conversation's). */
 	pending(conversationId?: string): WakeRecord[];
@@ -272,7 +278,8 @@ export function openWakeStore(db: Database): WakeStore {
 	const qWake = db.query<WakeRow, [number]>("SELECT * FROM wake_deliveries WHERE wake_id = ?");
 	const qWakeEvents = db.query<z.infer<typeof eventRefSchema>, [number]>(
 		`SELECT e.event_id, e.source_key, e.text, e.kind,
-			CASE WHEN e.kind = 'watch' THEN json_extract(e.facts_json, '$.handoverRoots') END AS handover_roots
+			CASE WHEN e.kind = 'watch' THEN json_extract(e.facts_json, '$.handoverRoots') END AS handover_roots,
+			CASE WHEN e.kind = 'program' THEN json_extract(e.facts_json, '$.program') END AS program
 		FROM wake_events w JOIN work_events e ON e.event_id = w.event_id WHERE w.wake_id = ? ORDER BY e.event_id`,
 	);
 	const qPending = db.query<WakeRow, [string]>(
@@ -322,6 +329,7 @@ export function openWakeStore(db: Database): WakeStore {
 		const watchHandoverRoots = events.filter((e) => e.kind === "watch").flatMap((e) =>
 			e.handover_roots === null ? [`watch:${e.event_id}`] : handoverWorkSchema.parse(JSON.parse(e.handover_roots))
 		);
+		const program = events.find((e) => e.program !== null)?.program;
 		return {
 			wakeId: parsed.wake_id,
 			conversationId: parsed.conversation_id,
@@ -340,6 +348,7 @@ export function openWakeStore(db: Database): WakeStore {
 			text: events.map((e) => e.text).join("\n"),
 			events: events.map((e) => ({ eventId: e.event_id, sourceKey: e.source_key })),
 			...(watchHandoverRoots.length === 0 ? {} : { watchHandoverRoots: [...new Set(watchHandoverRoots)] }),
+			...(program == null ? {} : { program: firedProgramSchema.parse(JSON.parse(program)) }),
 		};
 	}
 
@@ -406,7 +415,7 @@ export function openWakeStore(db: Database): WakeStore {
 				if (pending != null) {
 					wakeId = pending.wake_id;
 				} else {
-					const opened = qInsertWake.run(input.conversationId, `wake-${randomUUID()}`, now);
+					const opened = qInsertWake.run(input.conversationId, options?.messageId ?? `wake-${randomUUID()}`, now);
 					wakeId = Number(opened.lastInsertRowid);
 				}
 				qLinkEvent.run(wakeId, eventId);
@@ -430,6 +439,18 @@ export function openWakeStore(db: Database): WakeStore {
 				});
 			}
 			return result;
+		},
+
+		recordAppended(input, messageId, append) {
+			return db.transaction(() => {
+				const recorded = store.record(input, { separate: true, messageId });
+				if (!recorded.created) return null;
+				const claimed = store.commit(recorded.wakeId, append);
+				if (claimed.state !== "claimed") {
+					throw new Error(`wake ${recorded.wakeId} was refused: ${claimed.lastError ?? claimed.state}`);
+				}
+				return claimed;
+			}).immediate();
 		},
 
 		get(wakeId) {

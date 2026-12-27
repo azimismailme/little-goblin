@@ -26,6 +26,7 @@ export interface WakeDeps {
 	roll: RollDeps;
 	// App turns need a headless sink; they have no Telegram delivery address.
 	bell(conv: Conversation): TurnSink;
+	land?(conv: Conversation, message: Message): number | null;
 }
 
 export interface WakeAddress {
@@ -45,6 +46,16 @@ export function sinkFor(
 	return deps.bell(conv);
 }
 
+function submitLanded(runtime: Runtime, conv: Conversation, message: Message, sink: TurnSink, seq: number): void {
+	try {
+		if (!runtime.submitPersisted(conv, message, sink, seq)) {
+			log.warn("landed input waits for the next start — runtime closed", { conversation: conv.id, seq });
+		}
+	} catch (err) {
+		log.error("landed input submit failed — the wake dispatcher retries it", err, { conversation: conv.id, seq });
+	}
+}
+
 function submitWake(
 	deps: WakeDeps,
 	conv: Conversation,
@@ -56,6 +67,11 @@ function submitWake(
 ): boolean {
 	try {
 		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
+		if (deps.land !== undefined) {
+			const seq = deps.land(conv, message);
+			if (seq !== null) submitLanded(deps.runtime, conv, message, sink, seq);
+			return true;
+		}
 		const admitted = deps.runtime.submit(conv, message, sink);
 		if (!admitted) {
 			log.warn(closedMessage, { conversation: conv.id });

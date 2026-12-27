@@ -27,6 +27,7 @@ import { every } from "./timing.ts";
 import type { Runtime } from "./runtime.ts";
 import type { RunOwnershipHooks } from "./turn/run-ownership.ts";
 import type { TurnSink } from "./turn/sink.ts";
+import { withdrawnInputSeqs } from "./turn/withdrawn-input.ts";
 import type { JournalStatus, TurnJournal } from "./turn-journal.ts";
 import type { DevelopmentInput, ReconcilePlan, WakeRecord, WakeStore } from "./wake-store.ts";
 
@@ -37,7 +38,8 @@ export interface WakeDispatcherDeps {
 	runtime: Runtime;
 	// The wake turn's delivery sink — the composition's bell/delivery
 	// routing by channel, same as every headless submit.
-	sinkFor(conv: Conversation, trigger: Message): TurnSink;
+	sinkFor(conv: Conversation, trigger: Message, wake: WakeRecord): TurnSink;
+	holds?(conv: Conversation, wake: WakeRecord): boolean;
 	// Pre-execution submit failures retry under bounded exponential
 	// backoff; the defaults are production-sized, tests inject smaller.
 	backoff?: { baseMs: number; capMs: number };
@@ -223,12 +225,23 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			});
 			return;
 		}
-		if (rec.kind !== "task-secret") runtime.markOutside(conv.id, ["wake"]);
+		if (withdrawnInputSeqs(store.historyDetail(conv.id)).has(rec.historySeq)) {
+			closeUnlinked(rec.wakeId, "withdrawn before its turn started");
+			return;
+		}
+		if (deps.holds?.(conv, rec) === true) {
+			log.debug("wake submit held — its channel is unavailable", {
+				wake: rec.wakeId,
+				conversation: rec.conversationId,
+			});
+			return;
+		}
+		if (rec.kind !== "task-secret" && rec.kind !== "program") runtime.markOutside(conv.id, ["wake"]);
 		const trigger = triggerOf(rec);
 		const admitted = runtime.submitPersisted(
 			conv,
 			trigger,
-			deps.sinkFor(conv, trigger),
+			deps.sinkFor(conv, trigger, rec),
 			rec.historySeq,
 		);
 		if (!admitted) {

@@ -874,6 +874,21 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 				SELECT MAX(seq) FROM events a
 				 WHERE a.conversation_id = e.conversation_id AND a.role = 'assistant'), 0)`,
 	);
+	const qUnownedInputs = db.query<{ conversation_id: string; seq: number; data: string }, [string]>(
+		`SELECT e.conversation_id, e.seq, e.data FROM events e
+			JOIN conversations c ON c.id = e.conversation_id
+		 WHERE e.role = 'user'
+		   AND e.created_at >= ?
+		   AND e.created_at >= c.created_at
+		   AND NOT EXISTS (
+				SELECT 1 FROM turn_runs r
+				 WHERE r.conversation_id = e.conversation_id
+				   AND (r.anchor_seq = e.seq
+					OR r.source_input_seq = e.seq
+					OR (r.owned_input_seqs IS NULL AND MAX(COALESCE(r.anchor_seq, 0), COALESCE(r.source_input_seq, 0)) > e.seq)
+					OR EXISTS (SELECT 1 FROM json_each(r.owned_input_seqs) je WHERE je.value = e.seq)))
+		 ORDER BY e.seq`,
+	);
 	const qPrevOpen = db.query<{ opened_at: string }, []>(
 		"SELECT opened_at FROM journal_opens ORDER BY id DESC LIMIT 1",
 	);
@@ -910,18 +925,22 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 	const strandedAtOpen = ((): ReadonlyMap<string, number> => {
 		const counts = new Map<string, number>();
 		if (prevOpen === null) return counts;
+		const noteUnstarted = (conversationId: string, seq: number): void => {
+			if (seq <= (qInputStop.get(conversationId)?.seq ?? 0)) return;
+			unstartedAtOpen.set(conversationId, [...(unstartedAtOpen.get(conversationId) ?? []), seq]);
+		};
+		for (const row of qUnownedInputs.all(prevOpen)) {
+			const message = parseEvent(row.conversation_id, row.seq, "user", row.data);
+			if (message !== null && isScheduleFire(message)) noteUnstarted(row.conversation_id, row.seq);
+		}
 		for (const row of qStranded.all(prevOpen)) {
 			const message = parseEvent(row.conversation_id, row.seq, "user", row.data);
 			// A corrupt row decodes to a placeholder — it was never a
 			// readable message, so nothing answerable was stranded.
 			if (message === null) continue;
-			const machinery = isMachineryMessage(message);
-			if (machinery && !isScheduleFire(message)) continue;
+			if (isMachineryMessage(message)) continue;
 			if (resumeMarker.safeParse(message.metadata).success) continue;
-			if (row.seq > (qInputStop.get(row.conversation_id)?.seq ?? 0)) {
-				unstartedAtOpen.set(row.conversation_id, [...(unstartedAtOpen.get(row.conversation_id) ?? []), row.seq]);
-			}
-			if (machinery) continue;
+			noteUnstarted(row.conversation_id, row.seq);
 			counts.set(row.conversation_id, (counts.get(row.conversation_id) ?? 0) + 1);
 		}
 		return counts;

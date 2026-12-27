@@ -175,8 +175,16 @@ occurrences per program so a later fire cannot hide an earlier failure.
 Retries share the original occurrence. The schedule cursor still advances
 on an attempt. The program tool lists the latest execution separately. Listing by
 program id returns its retained executions, newest first.
-At service startup unfinished records become interrupted. Webhook
-and mail accounting remain unchanged.
+At service startup unfinished records become interrupted, also when the run
+still waited behind another turn. Webhook and mail events have no such record.
+
+**Mail and webhook events that wait at a restart** (decided by the operator,
+2026-12-27, #1346). An event that waited behind a busy turn runs once after
+the restart. The event and its chat message are stored together as a durable
+wake, so a restart neither loses it nor runs it twice. An event whose turn had
+started is an interrupted turn and does not run again. A stopped event stays
+stopped, and a paused or deleted program's event gets its "Not run" line. A
+Telegram event waits until Telegram is attached.
 
 **Task reports** belong to the scheduled inputs admitted to the current
 turn. Each can report once while its program remains enabled. A completed
