@@ -30,4 +30,14 @@ export function ensureAppPushSchema(db: Database): void {
 				installation_id TEXT NOT NULL REFERENCES app_android_push_devices(installation_id) ON DELETE CASCADE,
 				PRIMARY KEY (notification_key, installation_id)
 			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS app_push_notices (
+				notification_key TEXT PRIMARY KEY,
+				conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+				body TEXT NOT NULL,
+				seq INTEGER NOT NULL,
+				failures INTEGER NOT NULL DEFAULT 0,
+				missed TEXT,
+				due_at TEXT NOT NULL
+			)`);
 }

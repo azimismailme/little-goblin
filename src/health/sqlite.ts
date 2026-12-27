@@ -32,6 +32,7 @@ export function expectedTables(config: Config | undefined): string[] {
 		"event_projections",
 		"app_push_subscriptions",
 		"app_push_deliveries",
+		"app_push_notices",
 		"app_android_push_devices",
 		"app_android_push_deliveries",
 		"turn_runs",

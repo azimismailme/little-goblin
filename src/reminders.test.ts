@@ -45,19 +45,33 @@ function rig(start: string) {
 	const watches = makeWatches(store.db, now);
 	const reminders = makeReminders(store.db, watches, now);
 	const conv = store.resolve(appAddress("main"), "/tmp");
+	const owed: { conversationId: string; key: string }[] = [];
 	const delivery: ReminderDelivery = {
 		chatFor: (id) => reminderChat({ store, config: () => appConfig }, id),
 		append: (id, text) => void store.append(id, [noticeMessage(text)]),
+		oweRing: (id, key) => void owed.push({ conversationId: id, key }),
 	};
 	const texts = (id: string): string[] =>
 		store.db
 			.query<{ data: string }, [string]>("SELECT data FROM events WHERE conversation_id = ? ORDER BY seq")
 			.all(id)
 			.map((row) => (JSON.parse(row.data) as { message: { parts: { text: string }[] } }).message.parts[0]!.text);
-	return { path, store, clock, watches, reminders, conv, delivery, texts };
+	return { path, store, clock, watches, reminders, conv, delivery, texts, owed };
 }
 
 describe("repeating reminders", () => {
+	test("a fired reminder and its owed push are stored together or not at all", () => {
+		const r = rig("2026-12-21T22:00:00Z");
+		const made = r.reminders.add({ conversationId: r.conv.id, cron: "0 7 * * *", text: "Run", until: null });
+		r.clock.at = new Date(Date.parse(made.nextFire) + 1000);
+		const broken = { ...r.delivery, oweRing: () => { throw new Error("disk full"); } };
+		expect(r.reminders.deliverDue(broken)).toEqual([]);
+		expect(r.texts(r.conv.id)).toEqual([]);
+		expect(r.reminders.deliverDue(r.delivery)).toHaveLength(1);
+		expect(r.texts(r.conv.id)).toHaveLength(1);
+		expect(r.owed).toEqual([{ conversationId: r.conv.id, key: `reminder:${made.id}:${made.nextFire}` }]);
+	});
+
 	test("a start date holds the first reminder back, and a past one changes nothing", () => {
 		inZone("America/Chicago", () => {
 			const r = rig("2026-12-21T22:00:00Z");
@@ -239,7 +253,7 @@ describe("repeating reminders", () => {
 			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Hydrate", until: null });
 			r.clock.at = new Date("2026-12-22T07:00:05Z");
 			const crashing: ReminderDelivery = {
-				chatFor: r.delivery.chatFor,
+				...r.delivery,
 				append: (id, text) => {
 					r.delivery.append(id, text);
 					throw new Error("process died after the post");
@@ -265,7 +279,7 @@ describe("repeating reminders", () => {
 			const again = openStore(r.path);
 			const watches = makeWatches(again.db, () => r.clock.at);
 			const reminders = makeReminders(again.db, watches, () => r.clock.at);
-			expect(reminders.deliverDue({ chatFor: (id) => id, append: () => { throw new Error("posted twice"); } })).toEqual([]);
+			expect(reminders.deliverDue({ ...r.delivery, chatFor: (id) => id, append: () => { throw new Error("posted twice"); } })).toEqual([]);
 			again.close();
 		});
 	});

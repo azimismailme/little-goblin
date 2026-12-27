@@ -561,13 +561,12 @@ async function boot() {
 		const fired = reminders.deliverDue({
 			chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
 			append: (id, text) => void store.append(id, [noticeMessage(text)]),
+			oweRing: (id, key) => appPush.oweNotice(id, { key, body: "A reminder is due" }),
 		});
-		for (const { id, conversationId, scheduledFor } of fired) {
-			runtime.emitConversationHistory(conversationId);
-			appPush.notifyNotice(conversationId, { key: `reminder:${id}:${scheduledFor}`, body: "A reminder is due" }).catch((err: unknown) => {
-				log.warn("reminder push failed", err, { reminder: id });
-			});
-		}
+		for (const { conversationId } of fired) runtime.emitConversationHistory(conversationId);
+		appPush.sendOwedNotices().catch((err: unknown) => {
+			log.warn("stored pushes not sent — stay owed", err);
+		});
 	};
 	const mailboxWatcher = startMailboxWatcher({
 		reader: mailboxReader,

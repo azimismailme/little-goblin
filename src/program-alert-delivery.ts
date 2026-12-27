@@ -4,7 +4,6 @@ import type { Config } from "./config-schema.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { log } from "./log.ts";
 import { flushProgramAlerts, programNoticeRoute } from "./program-alerts.ts";
-import type { AlertBell } from "./program-alerts.ts";
 import type { SourceStore } from "./sources.ts";
 
 export interface AlertDelivery {
@@ -12,7 +11,7 @@ export interface AlertDelivery {
 	sources: Pick<SourceStore, "markConversation">;
 	config: () => Config;
 	emitHistory: (conversationId: string) => void;
-	push: Pick<AppPush, "notifyNotice">;
+	push: Pick<AppPush, "oweNotice" | "sendOwedNotices">;
 }
 
 export function mainChatId(store: Pick<ConversationStore, "currentAppRoll" | "rollApp">, config: Config): string {
@@ -37,7 +36,6 @@ export function postProgramNotice(
 
 export function deliverProgramAlerts(deps: AlertDelivery): void {
 	const changed = new Set<string>();
-	const bells: { conversationId: string; bell: AlertBell }[] = [];
 	let last: string | undefined;
 	const config = deps.config();
 	flushProgramAlerts(
@@ -52,13 +50,11 @@ export function deliverProgramAlerts(deps: AlertDelivery): void {
 		},
 		config.publicUrl || undefined,
 		(bell) => {
-			if (last !== undefined) bells.push({ conversationId: last, bell });
+			if (last !== undefined) deps.push.oweNotice(last, { key: `program-run:${bell.runId}`, body: bell.body });
 		},
 	);
 	for (const conversationId of changed) deps.emitHistory(conversationId);
-	for (const { conversationId, bell } of bells) {
-		deps.push.notifyNotice(conversationId, { key: `program-run:${bell.runId}`, body: bell.body }).catch((err: unknown) => {
-			log.warn("scheduled alert push failed", err, { runId: bell.runId });
-		});
-	}
+	deps.push.sendOwedNotices().catch((err: unknown) => {
+		log.warn("stored pushes not sent — stay owed", err);
+	});
 }

@@ -69,6 +69,7 @@ export class ReminderRefusal extends Error {}
 export interface ReminderDelivery {
 	chatFor(conversationId: string): string | null;
 	append(conversationId: string, text: string): void;
+	oweRing(conversationId: string, key: string): void;
 }
 
 export interface FiredReminder {
@@ -249,6 +250,7 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 				db.query("UPDATE repeating_reminders SET next_fire=?, last_fired_at=? WHERE id=?")
 					.run(next.toISOString(), at.toISOString(), current.id);
 			}
+			delivery.oweRing(target, `reminder:${current.id}:${scheduled.toISOString()}`);
 			log.info("repeating reminder delivered", {
 				reminder: current.id,
 				conversation: target,

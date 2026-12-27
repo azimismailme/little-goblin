@@ -353,9 +353,9 @@ export function flushProgramAlerts(
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
-	const deliver = db.transaction((id: number): { shown: boolean; bell: AlertBell | null } => {
+	const deliver = db.transaction((id: number): boolean => {
 		const row = db.query<unknown, [number]>(ALERT_DETAIL).get(id);
-		if (row === null) return { shown: false, bell: null };
+		if (row === null) return false;
 		let shown = true;
 		let bell: AlertBell | null = null;
 		const parsed = alertSchema.safeParse(row);
@@ -373,23 +373,19 @@ export function flushProgramAlerts(
 			}
 		}
 		acknowledge.run(id);
-		return { shown, bell };
+		if (bell !== null) ring?.(bell);
+		return shown;
 	});
 	for (const { run_id } of pending.all()) {
-		let bell: AlertBell | null;
 		try {
-			const result = deliver.immediate(run_id);
-			bell = result.bell;
 			log.info(
-				result.shown
+				deliver.immediate(run_id)
 					? "scheduled execution alert delivered"
 					: "scheduled execution alert not shown — nothing to say",
 				{ runId: run_id },
 			);
 		} catch (err) {
 			log.error("scheduled execution alert pending until next scan", err, { runId: run_id });
-			continue;
 		}
-		if (bell !== null) ring?.(bell);
 	}
 }
