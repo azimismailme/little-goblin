@@ -133,10 +133,14 @@ second in-turn reader.
 - **`agents.maxRunning`** caps running children across all
   conversations. Above the cap, `spawn` queues the child and says so.
   Exhausted capacity is reported, never replaced by paid inference.
+- **Stop before the start.** A child that still waits for its desktop or a
+  free slot does not start when its parent chat, or the child itself, is
+  stopped. A child that already runs may outlive its parent's turn.
 - **Crashes follow goblin's own rule.** A child turn cut by a restart is
   an unlanded turn (design/runtime-turn.md → Unlanded-turn progress); the
   parent gets a `failed` notice that names it. No mid-tool resume and no
-  timeout-and-revive.
+  timeout-and-revive. A child cut while it waited for its desktop fails the
+  same way; a child that waited for a slot stays queued.
 
 ## `delegate`: external harness runs on hc
 
@@ -221,7 +225,8 @@ cua-driver).
   They are goblin tools in zod, ported from the retired Pi Durable tool set.
 - **Lease:** `spawn` claims the named desktop with the child
   conversation as the lease holder (`LeaseHolder` kind `conversation`).
-  Settlement releases it. Needs input releases it so the operator can
+  The child cannot start before the claim ends; if it was stopped by then,
+  the lease goes back. Settlement releases it. Needs input releases it so the operator can
   act, as before.
 - **Crash rule:** goblin's own rule. An `act` cut by a crash is
   reported, not replayed. Binding input to the latest observation (a
@@ -265,9 +270,12 @@ release.**
   dead holder can't block `destroy`). A failed rm or the next call
   then never re-applies a stale "on". The row keeps its image, reserve
   pin, `createdAt` and `shotSeq`; the next call recreates the desktop
-  offline from it, with its screen contents gone. A drop during
-  `allocate` has no row to keep. Only `destroy` and idle reaping
-  delete a row.
+  offline from it, with its screen contents gone. `allocate` records the
+  desktop as unfinished, network off, before it creates the container; a
+  cut creation comes back offline. An unfinished desktop is not listed and
+  counts against the pool only while its container exists. A drop during
+  `allocate` deletes that record. Otherwise only `destroy` and idle
+  reaping delete a row.
 - **Claim** — one controller lease; holders are an agent child
   conversation, a goblin conversation, the operator. **One controller at
   a time** (Cua's and Eliza's single-controller rule): two input sources
@@ -275,7 +283,10 @@ release.**
   action renews the lease; an expired lease is claimable, so a dead
   holder can't pin a desktop.
 - **Share** — anyone may observe (screenshots, and the app's live view
-  below); only the lease holder sends input.
+  below); only the lease holder sends input. One exception: while a
+  [sign-in card](../GLOSSARY.md)'s session is on the desktop, no other
+  chat may take a `shot` or `export` a file from it
+  ([sign-in step 5](decisions/rule-of-two.md#sign-in-card)).
 - **Reserve** — pinned against idle reaping (a desktop already logged
   into something).
 - **Release / hand off** — e.g. child → operator for a CAPTCHA → child.
@@ -408,7 +419,8 @@ The app shows a desktop live and lets the operator drive it.
   lease the operator still holds (`renewControl`); a renewal racing a
   hand back cannot claim the freed desktop.
 - **Stop** stops the child's conversation; the child settles `stopped`
-  and releases its lease.
+  and releases its lease. A call still waiting when Stop lands sends no
+  input and leaves its observation unused; input already sent stays.
 
 The image carries `x11vnc` and `socat` from tag `:2`. Building it and
 recreating desktops on the new image are operator acts.
