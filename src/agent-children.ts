@@ -623,12 +623,14 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 	}
 
 	runtime.onStop((convId) => {
+		let stopped = false;
 		for (const child of qQueued.all().map(toChild)) {
 			const parent = child.parentConversationId;
 			const reached = child.conversationId === convId || parent === convId ||
 				(parent !== null && store.appRollDestination(parent) === convId);
-			if (reached) stopQueued(child);
+			if (reached && stopQueued(child).status === "stopped") stopped = true;
 		}
+		return stopped;
 	});
 
 	async function claimDesktop(child: AgentChild, desktop: string): Promise<string | null> {

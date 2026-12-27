@@ -872,7 +872,8 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		const again = await r.engine.spawn({
 			parent: r.store.get(old.id)!, type: GENERAL_AGENT_TYPE, task: "wait again", tools: ["read_file"],
 		});
-		r.runtime.stop(newest.id);
+		expect(r.runtime.stop(newest.id).stopped).toBe(true);
+		expect(r.runtime.stop(newest.id).stopped).toBe(false);
 		expect(r.engine.get(again.child.conversationId)?.status).toBe("stopped");
 		gate.release();
 		await r.engine.awaitSettlement(first.child.conversationId);
