@@ -8,6 +8,7 @@ import { policyOf } from "../tool-policy.ts";
 import { summarize } from "../../reviewer-evidence.ts";
 import { log } from "../../log.ts";
 import { sleep } from "../../timing.ts";
+import { isObject } from "../../narrow.ts";
 
 const MAX_REQUEST = 1024 * 1024;
 const MAX_CALLS = 50;
@@ -285,11 +286,12 @@ export function commandRuntime(opts: {
 					return respond({ stdout: "", stderr: `${text}\n`, code: 1 });
 				}
 				running.delete(seq);
-				const failed = typeof result === "object" && result !== null && typeof (result as { error?: unknown }).error === "string";
-				const text = failed
-					? (result as { error: string }).error
-					: typeof result === "object" && result !== null && typeof (result as { content?: unknown }).content === "string"
-						? (result as { content: string }).content
+				const fields = isObject(result) ? result : {};
+				const failed = typeof fields.error === "string";
+				const text = typeof fields.error === "string"
+					? fields.error
+					: typeof fields.content === "string"
+						? fields.content
 						: JSON.stringify(result, null, 2);
 				calls.push({
 					tool: name,

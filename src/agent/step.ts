@@ -62,6 +62,11 @@ function capturedModel(conv: Conversation): string {
 	return conv.model!;
 }
 
+function capturedThinking(conv: Conversation): ThinkingLevel {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- captureConversationSettings fills it from the parsed config or modelSettingsSchema
+	return conv.thinking as ThinkingLevel;
+}
+
 export function makeStepBuilder(
 	deps: StepBuilderDeps,
 ): Pick<RuntimeDeps, "buildStep" | "compaction"> {
@@ -99,7 +104,7 @@ export function makeStepBuilder(
 			resolveModel(cfg, auth, modelRef, { conversationId: conv.id }),
 			inputModalities(provider, modelId),
 		]);
-		const providerOptions = thinkingOptions(cfg, modelRef, conv.thinking as ThinkingLevel);
+		const providerOptions = thinkingOptions(cfg, modelRef, capturedThinking(conv));
 		const maxRetries = modelCallMaxRetries(cfg, modelRef);
 		return {
 			model,
@@ -127,7 +132,7 @@ export function makeStepBuilder(
 			}),
 			{ conversation: conv.id, purpose, observation, route: cacheRouteFor(cfg, modelRef) },
 		);
-		const providerOptions = thinkingOptions(cfg, modelRef, conv.thinking as ThinkingLevel);
+		const providerOptions = thinkingOptions(cfg, modelRef, capturedThinking(conv));
 		// Same provider rule as the turn step — 1min sends no SDK retries.
 		const maxRetries = modelCallMaxRetries(cfg, modelRef);
 		return {
@@ -215,7 +220,7 @@ export function makeStepBuilder(
 			const pipeBase = p !== undefined && "baseUrl" in p ? p.baseUrl : undefined;
 			const carries = (mediaType: string, position: MediaPosition): boolean =>
 				carriesMedia(kind, mediaType, position, pipeBase);
-			const level = conv.thinking as ThinkingLevel;
+			const level = capturedThinking(conv);
 			const membership = store.bots.membership(conv.id);
 			const bot = membership === null ? null : store.bots.get(membership.botId);
 			// A native-subagent child's prompt is its agent type's body,
@@ -337,7 +342,7 @@ export function makeStepBuilder(
 					modelId,
 					auth: p.auth ?? "claude-code",
 					system: snapshot.text,
-					thinking: thinkingOptions(cfg, modelRef, conv.thinking as ThinkingLevel)?.["claude-code"] ?? {},
+					thinking: thinkingOptions(cfg, modelRef, capturedThinking(conv))?.["claude-code"] ?? {},
 				};
 			},
 			prefixFlush: (input) => {

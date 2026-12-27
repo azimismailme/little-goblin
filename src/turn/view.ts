@@ -37,6 +37,7 @@ import {
 import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import { isBareInterruption } from "./unlanded-progress.ts";
 import type { SourceKind } from "../sources.ts";
+import { isObject } from "../narrow.ts";
 
 export interface ViewContext {
 	convId: string;
@@ -221,10 +222,11 @@ function askDismissalsAsText(ctx: ViewContext, m: Message): Message {
 		...m,
 		parts: m.parts.map((p) => {
 			if (p.type !== ASK_DISMISSALS_PART) return p;
-			const parsed = askDismissalsDataSchema.safeParse((p as { data?: unknown }).data);
+			const data: unknown = "data" in p ? p.data : undefined;
+			const parsed = askDismissalsDataSchema.safeParse(data);
 			if (parsed.success) return { type: "text" as const, text: quote(parsed.data.text) };
-			if (typeof (p as { data?: unknown }).data === "string") {
-				return { type: "text" as const, text: quote((p as { data: string }).data) };
+			if (typeof data === "string") {
+				return { type: "text" as const, text: quote(data) };
 			}
 			return { type: "text" as const, text: "[ask dismissal notice could not be rendered]" };
 		}),
@@ -274,8 +276,8 @@ function dropForeignReasoning(
 	isPartial: boolean,
 ): { message: Message; dropped: number } {
 	if (isPartial || m.role !== "assistant") return { message: m, dropped: 0 };
-	const metadata = m.metadata as { model?: unknown } | undefined;
-	if (metadata?.model === ctx.modelRef) return { message: m, dropped: 0 };
+	const model = isObject(m.metadata) ? m.metadata.model : undefined;
+	if (model === ctx.modelRef) return { message: m, dropped: 0 };
 	const parts = m.parts.filter((p) => !REASONING_PART_TYPES.has(p.type));
 	const dropped = m.parts.length - parts.length;
 	if (dropped === 0) return { message: m, dropped: 0 };
@@ -296,7 +298,7 @@ export function incompleteToolCallIds(m: Message): string[] {
 	const ids: string[] = [];
 	for (const p of m.parts) {
 		if (!p.type.startsWith("tool-")) continue;
-		const tool = p as { toolCallId?: unknown; state?: unknown; preliminary?: unknown };
+		const tool: Record<string, unknown> = p;
 		const kept =
 			tool.state === "approval-responded" ||
 			tool.state === "output-denied" ||

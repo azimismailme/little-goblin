@@ -282,8 +282,12 @@ export const EXTRA_POLICY: Record<string, ToolPolicy> = {
 	request_login: P({ rule: fixedRule(NONE) }),
 };
 
+function isToolName(name: string): name is ToolName {
+	return Object.hasOwn(TOOL_POLICY, name);
+}
+
 export function policyOf(name: string): ToolPolicy {
-	if (Object.hasOwn(TOOL_POLICY, name)) return TOOL_POLICY[name as ToolName];
+	if (isToolName(name)) return TOOL_POLICY[name];
 	return (Object.hasOwn(EXTRA_POLICY, name) ? EXTRA_POLICY[name] : undefined) ?? CONSERVATIVE_POLICY;
 }
 

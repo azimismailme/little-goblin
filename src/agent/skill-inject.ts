@@ -15,6 +15,7 @@ import { catalogSkillBodyText, isTempSkillRef, tempSkillBodyText } from "../skil
 import type { CachedSkillDescriptor, SkillRef } from "../skill-part.ts";
 import { readSkillBody } from "./skills.ts";
 import { readDescriptor } from "./skill-fetch.ts";
+import { isErrno } from "../errno.ts";
 
 export function resolveSkillRef(
 	ref: SkillRef,
@@ -95,7 +96,7 @@ export function resolveSkillRef(
 	try {
 		body = readFileSync(skillPath, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+		if (isErrno(err) && err.code === "ENOENT") {
 			log.warn("temp skill body unavailable — cached copy gone", {
 				name: descriptor.name,
 				path: ref.path,

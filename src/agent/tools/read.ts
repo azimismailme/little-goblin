@@ -8,6 +8,7 @@ import { SNIFF_HEAD, sniffImageBytes } from "../sniff.ts";
 import type { SniffedImage } from "../sniff.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 import { shellQuote } from "./truncate.ts";
+import { isErrno } from "../../errno.ts";
 
 const MAX_LINES = 2000;
 const MAX_BYTES = 64 * 1024;
@@ -64,7 +65,7 @@ export function readTextFile(abs: string, display: string): { text: string } | R
 		}
 		raw = readFileSync(abs);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+		if (isErrno(err) && err.code === "ENOENT") {
 			const twin = unicodeTwin(abs);
 			if (twin !== null) {
 				log.info("read_unicode_retry", { original: abs, variant: twin });
@@ -72,7 +73,7 @@ export function readTextFile(abs: string, display: string): { text: string } | R
 			}
 			return { error: `file not found: ${display}`, kind: "not-found" };
 		}
-		if ((err as NodeJS.ErrnoException).code === "EISDIR") {
+		if (isErrno(err) && err.code === "EISDIR") {
 			return { error: `is a directory: ${display}`, kind: "is-dir" };
 		}
 		throw err;
@@ -116,7 +117,7 @@ function suggestAlternatives(abs: string): string[] {
 	try {
 		entries = readdirSync(parent);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		return [];
 	}
 	const lower = base.toLowerCase();
@@ -161,7 +162,7 @@ export function sniffImage(abs: string): SniffedImage | null {
 	try {
 		fd = openSync(abs, "r");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw new Error(`cannot open image candidate ${abs}: ${String(err)}`, { cause: err });
 	}
 	try {

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { isObject } from "../narrow.ts";
 import { join } from "node:path";
 import type { AuthStore } from "../auth.ts";
 import { newestTurnCall, openCacheObservation } from "../cache-observation.ts";
@@ -201,6 +203,7 @@ export function setup(
 		...(opts.agents !== undefined ? { agents: opts.agents } : {}),
 		...(opts.reminders === false ? {} : { reminders: { watches, repeating: reminders } }),
 	};
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- live, the one missing member, is set on the next line
 	const appDeps = appDepsBase as AppChannelDeps;
 	appDeps.live = openAppLive(appDepsBase, {
 		tickMs: opts.liveTickMs ?? 20,
@@ -245,6 +248,8 @@ export function setup(
 	};
 }
 
+const historySchema = z.object({ messages: z.array(z.object({ role: z.string() })).optional() });
+
 export async function createAndChat(
 	call: (path: string, init?: RequestInit) => Promise<Response>,
 	text = "hi",
@@ -263,14 +268,14 @@ export async function createAndChat(
 			message: { id: "m1", role: "user", parts: [{ type: "text", text }] },
 		}),
 	});
-	const accepted = (await res.json()) as { submitted: boolean };
-	if (res.status !== 202 || accepted.submitted !== true) {
+	const accepted: unknown = await res.json();
+	if (res.status !== 202 || !isObject(accepted) || accepted.submitted !== true) {
 		throw new Error(`chat submit refused: ${res.status}`);
 	}
-	let history: { messages?: Array<{ role: string }> } = {};
+	let history: z.infer<typeof historySchema> = {};
 	for (let attempt = 0; attempt < 200; attempt++) {
 		const response = await call(`/api/app/conversations/${id}/messages`);
-		history = (await response.json()) as { messages?: Array<{ role: string }> };
+		history = historySchema.parse(await response.json());
 		if (history.messages?.some((message) => message.role === "assistant" || message.role === "system")) break;
 		await sleep(10);
 	}

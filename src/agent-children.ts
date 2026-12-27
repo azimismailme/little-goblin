@@ -599,6 +599,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					model,
 					// The config default (config-schema preferences) is what a
 					// null-thinking parent gets at its own model calls.
+					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- initializeSettings parses the level with modelSettingsSchema before the child stores it
 					thinking: (input.parent.thinking as ThinkingLevel | null) ?? "medium",
 				},
 				nowIso(),
@@ -720,6 +721,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					brief,
 					{
 						model,
+						// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- initializeSettings parses the level with modelSettingsSchema before the child stores it
 						thinking: (parent.thinking as ThinkingLevel | null) ?? "medium",
 					},
 					createdAt,

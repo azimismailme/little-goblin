@@ -87,7 +87,9 @@ export function createVisionThreads(): VisionThreads {
 			threads.delete(key);
 			threads.set(key, turns.slice(-MAX_TURNS));
 			while (threads.size > MAX_THREADS) {
-				threads.delete(threads.keys().next().value as string);
+				const oldest = threads.keys().next();
+				if (oldest.done) break;
+				threads.delete(oldest.value);
 			}
 		},
 		clear() {

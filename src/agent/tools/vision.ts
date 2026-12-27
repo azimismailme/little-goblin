@@ -13,6 +13,7 @@ import { resolvePath, unicodeTwin } from "./paths.ts";
 import { sniffImage } from "./read.ts";
 import { fenceUntrusted } from "./web.ts";
 import { shellQuote } from "./truncate.ts";
+import { isErrno } from "../../errno.ts";
 
 export interface VisionToolDeps {
 	configRef: ConfigRef;
@@ -63,7 +64,7 @@ export function visionTool(cwd: string, deps: VisionToolDeps, legacyFileTools = 
 			try {
 				st = statSync(target);
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				if (isErrno(err) && err.code === "ENOENT") {
 					return { error: `file not found: ${path}` };
 				}
 				throw err;

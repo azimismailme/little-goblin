@@ -614,6 +614,7 @@ function sinkDecoratingRuntime(
 	runtime: Runtime,
 	decorate: (base: TurnSink, conv: Conversation) => TurnSink,
 ): Runtime {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the object inherits every member from runtime
 	const shim = Object.create(runtime) as Runtime;
 	shim.submit = (conv, message, sink) => runtime.submit(conv, message, decorate(sink, conv));
 	return shim;

@@ -12,6 +12,8 @@ import { skillNameSchema } from "../../skill-provenance.ts";
 import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
 import { commandBindingFor, commandRuntime } from "./goblin-channel.ts";
 import { TOOL_NAMES, policyOf } from "../tool-policy.ts";
+import { isErrno } from "../../errno.ts";
+import { errorMessage } from "../../narrow.ts";
 
 export const MAX_CAPTURE = 4 * 1024 * 1024;
 const OUTPUT_BUDGET = 15_000;
@@ -32,7 +34,7 @@ export interface SkillWrites {
 
 type Fingerprint = string;
 
-const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === "ENOENT";
+const isMissing = (err: unknown): boolean => isErrno(err) && err.code === "ENOENT";
 
 async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> {
 	const snapshot = new Map<string, Fingerprint>();
@@ -196,7 +198,7 @@ export const bashTool = (
 				if (!existsSync(cwd)) {
 					return { error: `the command did not run: the working folder ${cwd} does not exist. No command can run in this chat until it is back; tell the operator.` };
 				}
-				return { error: `spawn failed: ${(err as Error).message}` };
+				return { error: `spawn failed: ${errorMessage(err)}` };
 			}
 			const limitMs = Math.min(timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
 			let result: BoundedProc;
