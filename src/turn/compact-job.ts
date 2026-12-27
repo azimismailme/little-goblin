@@ -1,6 +1,5 @@
 import { runCompaction } from "../agent/compaction.ts";
-import type { CompactionOutcome, Flush } from "../agent/compaction.ts";
-import type { PrefixSummarizer } from "../agent/compaction.ts";
+import type { CompactionOutcome, Flush, PrefixSummarizer } from "../agent/compaction.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";

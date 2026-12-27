@@ -18,7 +18,7 @@ import type {
 	PriorTurnContext,
 	ToolCallDigest,
 } from "../reviewer-evidence.ts";
-import { Reviewer } from "../reviewer.ts";
+import type { Reviewer } from "../reviewer.ts";
 import type { ForcedKind } from "./state.ts";
 import type { DisplaySink } from "./attempt-recorder.ts";
 import { emitChunk } from "./stream.ts";

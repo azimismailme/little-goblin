@@ -145,7 +145,6 @@
 				"typescript/unbound-method": "off",
 				"typescript/no-non-null-assertion": "off",
 				"typescript/only-throw-error": "off",
-				"typescript/consistent-type-imports": "off",
 				"typescript/no-unnecessary-type-assertion": "off"
 			}
 		}

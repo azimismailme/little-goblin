@@ -42,7 +42,7 @@ import {
 } from "./memory/mod.ts";
 import type { MemoryTurnDeps, RecallContext } from "./memory/mod.ts";
 import type { PriorTurnContext } from "./reviewer-evidence.ts";
-import { Reviewer } from "./reviewer.ts";
+import type { Reviewer } from "./reviewer.ts";
 import { LaneRegistry } from "./runtime-lanes.ts";
 import type { ClaimedTurn, ConversationEvent, QueuedTurn } from "./runtime-lanes.ts";
 import { errorRail, fencedRail, journalFaultRail, overflowRail } from "./runtime-rails.ts";
