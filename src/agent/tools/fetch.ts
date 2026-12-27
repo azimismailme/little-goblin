@@ -320,6 +320,7 @@ export function extractReadable(
 	try {
 		// oxlint-disable-next-line typescript/no-unsafe-assignment -- linkedom's types need a DOM lib the server program does not load; Readability rejects a value that is not a document
 		const dom = parseHTML(breakBlocks(html));
+		// oxlint-disable-next-line typescript/no-unsafe-member-access -- linkedom's types need a DOM lib the server program does not load; Readability rejects a value that is not a document
 		article = new Readability(dom.document).parse();
 	} catch (err) {
 		log.warn("readability parse failed", err, {
