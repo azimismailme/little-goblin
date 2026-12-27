@@ -60,16 +60,16 @@ import type { SourceStore } from "../../sources.ts";
 import { realpathSync } from "node:fs";
 
 export interface VoiceToolDeps {
-	synthesize(text: string, voice?: string): Promise<Uint8Array[]>;
-	deliver(audio: Uint8Array, toolCallId: string, title: string): Promise<string | undefined>;
-	recording?(): () => void;
+	synthesize: (text: string, voice?: string) => Promise<Uint8Array[]>;
+	deliver: (audio: Uint8Array, toolCallId: string, title: string) => Promise<string | undefined>;
+	recording?: () => () => void;
 	voices?: readonly string[];
 }
 
 export type { ProgramToolDeps };
 
 export interface FileToolDeps {
-	deliver(file: OutgoingFile, toolCallId: string): Promise<void>;
+	deliver: (file: OutgoingFile, toolCallId: string) => Promise<void>;
 }
 
 export interface MemoryToolDeps extends MemorySearchDeps {
@@ -81,7 +81,7 @@ export interface MemoryToolDeps extends MemorySearchDeps {
 }
 
 export interface TranscribeToolDeps {
-	transcribe(file: SpeechFile): Promise<string | null>;
+	transcribe: (file: SpeechFile) => Promise<string | null>;
 	isLocal?: () => boolean;
 	canPage?: () => boolean;
 	canPageWithReadFile?: () => boolean;

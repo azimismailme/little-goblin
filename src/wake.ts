@@ -23,7 +23,7 @@ export interface WakeDeps {
 	runtime: Runtime;
 	// Telegram delivery exists only while that channel is enabled. Its
 	// absence is a refused wake, never a turn without an output door.
-	delivery?(conv: Conversation): TurnSink;
+	delivery?: (conv: Conversation) => TurnSink;
 	markRoll?(chatId: number, conversationId: string): Promise<void>;
 	// Wakes use synchronous routeDm: it honors the live gap but skips intake's follow-up check.
 	roll: RollDeps;

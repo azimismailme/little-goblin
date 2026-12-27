@@ -142,8 +142,8 @@ export interface RuntimeDeps {
 		persistedTools?: { json: string | null; priorJson: string | null },
 	): TurnStep | Promise<TurnStep>;
 	engines: readonly TurnEngine[];
-	captureConversation?(conv: Conversation): Conversation;
-	modelFallbacks?(): readonly string[];
+	captureConversation?: (conv: Conversation) => Conversation;
+	modelFallbacks?: () => readonly string[];
 	memory?: MemoryTurnDeps;
 	compaction?: CompactionSeam;
 	pruneBetweenTurns?: (convId: string) => void;
@@ -181,7 +181,7 @@ interface Attempt extends AttemptScope {
 	sink: TurnSink;
 	activeFloor: number;
 	priorInputTokens: number | null;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 }
 
 interface AttemptSeams {

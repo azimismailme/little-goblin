@@ -150,7 +150,7 @@ export interface AgentChildrenDeps {
 	/** The desktop pool — a computer child's leases release at
 	 * settlement. Late-bound like turn-tools' getter: absent = no pool. */
 	desktops?(): Desktops | null;
-	beforeLeaseRelease?(childConversationId: string, desktop: string): Promise<void>;
+	beforeLeaseRelease?: (childConversationId: string, desktop: string) => Promise<void>;
 }
 
 export interface SpawnInput {

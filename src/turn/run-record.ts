@@ -19,7 +19,7 @@ export interface RunRecordFallback {
 
 export interface RunRecord {
 	readonly journalFault: { current: Error | undefined };
-	journaled<T>(op: () => T): T;
+	journaled: <T>(op: () => T) => T;
 	stampRun(
 		status: "fenced" | "completed" | "error",
 		delivery: "delivered" | "undelivered" | "failed",

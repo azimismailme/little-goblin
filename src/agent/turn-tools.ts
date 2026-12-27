@@ -78,25 +78,25 @@ export interface TurnToolsDeps {
 	botProposals?: BotProposals;
 	// DM-per-operator send for program hooks; conv-independent by
 	// construction. Absent when Telegram is disabled.
-	sendPrivate?(text: string): Promise<void>;
+	sendPrivate?: (text: string) => Promise<void>;
 	// Boot snapshot pair — a live config read can only hide the memory
 	// tools, never swap the endpoint mid-run (same freeze as delegation).
 	memory: {
 		client: HindsightClient;
 		config: NonNullable<Config["memory"]>;
-		noteRecall(ok: boolean): void;
+		noteRecall: (ok: boolean) => void;
 	} | null;
 	transcribe: TranscribeToolDeps["transcribe"];
-	delegateDeps(
+	delegateDeps: (
 		conv: Conversation,
 		workdir: string,
-	): DelegateToolDeps | undefined;
+	) => DelegateToolDeps | undefined;
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
 	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft" | "waitingDrafts">;
 	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "waitingDrafts" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
-	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
+	visionDepsFor: (conv: Conversation) => VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
 	desktops: Desktops | null;
 	t3: T3;
@@ -112,9 +112,9 @@ export interface TurnToolsDeps {
 	agents: AgentChildren | null;
 	// tg/guest.ts owns the exclusion policy — injected so tools never
 	// imports back into tg/.
-	filterGuests<V>(conv: Conversation, tools: Record<string, V>): Record<string, V>;
-	noteSkillRead?(abs: string): void;
-	noteSkillWrite?(conversationId: string, skill: string): void;
+	filterGuests: <V>(conv: Conversation, tools: Record<string, V>) => Record<string, V>;
+	noteSkillRead?: (abs: string) => void;
+	noteSkillWrite?: (conversationId: string, skill: string) => void;
 	publicWebTools?: () => Tools;
 }
 

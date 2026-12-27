@@ -34,7 +34,7 @@ export interface PrefixStep {
 	providerOptions?: ProviderOptions;
 	maxRetries?: number;
 	inputModalities: Set<string> | undefined;
-	carries(mediaType: string, position: MediaPosition): boolean;
+	carries: (mediaType: string, position: MediaPosition) => boolean;
 	keepProviderExecuted: boolean;
 	toolsInInput?: boolean;
 	frozenToolsJson?: string;
@@ -48,7 +48,7 @@ export function makePrefixSummarizer(input: {
 	sources: SourceStore;
 	hydratedModelOutputTools?: readonly string[];
 	foldCeiling(): number | null;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 }): PrefixSummarizer {
 	return makePrefixRequest(input, input.tools);
 }
@@ -62,7 +62,7 @@ export function makePrefixFlush(input: {
 	noteExecutor: NonNullable<ToolSet[string]["execute"]>;
 	hydratedModelOutputTools?: readonly string[];
 	foldCeiling(): number | null;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 }): ((keptExcerpt: string | null, hasPreviousSummary: boolean, signal: AbortSignal) => Promise<number>) | null {
 	const noteDefinition = input.tools.note;
 	if (
@@ -109,7 +109,7 @@ function makePrefixRequest(
 		sources: SourceStore;
 		hydratedModelOutputTools?: readonly string[];
 		foldCeiling(): number | null;
-		assertAuthority(): void;
+		assertAuthority: () => void;
 	},
 	sdkTools: ToolSet,
 	maxSteps?: number,

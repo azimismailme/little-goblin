@@ -27,7 +27,7 @@ export interface CompactionSeam {
 			sources: SourceStore;
 			hydratedModelOutputTools?: readonly string[];
 			foldCeiling(): number | null;
-			assertAuthority(): void;
+			assertAuthority: () => void;
 		},
 	): PrefixSummarizer["flush"] | null;
 	prefixStep?(conv: Conversation, modelRef: string): Promise<PrefixStep | null>;

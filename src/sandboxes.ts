@@ -156,7 +156,7 @@ export interface SandboxesDeps {
 	/** Test seams — prod leaves both at their defaults. */
 	containerPrefix?: string;
 	networkName?: string;
-	now?(): number;
+	now?: () => number;
 }
 
 export interface SandboxExecOutcome {
@@ -182,11 +182,11 @@ export interface Sandboxes {
 		command: string,
 		opts: { timeoutMs: number; maxOutput: number; abortSignal?: AbortSignal },
 	): Promise<SandboxExecOutcome>;
-	execNetworkOff?(
+	execNetworkOff?: (
 		conversationId: string,
 		command: string,
 		opts: { timeoutMs: number; maxOutput: number; abortSignal?: AbortSignal },
-	): Promise<SandboxExecOutcome>;
+	) => Promise<SandboxExecOutcome>;
 	/** exec without the /bin/sh -c wrapper — same
 	 *  ensure/reconcile/restart path. */
 	execArgv(
