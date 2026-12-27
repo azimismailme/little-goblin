@@ -1396,7 +1396,7 @@ export class Runtime {
 							if (call.input === null || typeof call.input !== "object" || Array.isArray(call.input)) {
 								return { refused: "this action can't be filed for approval" };
 							}
-							let proto: object | null;
+							let proto: unknown;
 							try {
 								proto = Object.getPrototypeOf(call.input);
 							} catch {

@@ -236,7 +236,8 @@ export function commandRuntime(opts: {
 					else if (type === "array") {
 						const list: unknown = value.trimStart().startsWith("[") ? JSON.parse(value) : undefined;
 						const previous = Array.isArray(args[key]) ? args[key] as unknown[] : [];
-						args[key] = Array.isArray(list) ? [...previous, ...list] : [...previous, value];
+						const added: unknown[] = Array.isArray(list) ? list : [value];
+						args[key] = [...previous, ...added];
 					} else if (type === "integer" || type === "number") args[key] = Number(value);
 					else if (type === "boolean") {
 						const text = value.trim();

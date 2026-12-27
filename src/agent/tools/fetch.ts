@@ -318,6 +318,7 @@ export function extractReadable(
 	type ParsedArticle = ReturnType<Readability["parse"]>;
 	let article: ParsedArticle = null;
 	try {
+		// oxlint-disable-next-line typescript/no-unsafe-assignment -- linkedom's types need a DOM lib the server program does not load; Readability rejects a value that is not a document
 		const dom = parseHTML(breakBlocks(html));
 		article = new Readability(dom.document).parse();
 	} catch (err) {
