@@ -4884,6 +4884,53 @@ describe("steering", () => {
 				}
 			});
 
+			test(`${route}: a message sent while a turn resumes joins after the work already done`, async () => {
+				const script = sdkScript();
+				script.script(
+					probeCall(),
+					probeCall({ usage: { input: 5_000, output: 1 } }),
+					answer("done"),
+					answer("next"),
+				);
+				let calls = 0;
+				let joined: RecordingSink | undefined;
+				const r = rig({
+					script,
+					step: { toolsInInput, contextWindow: 8_000 },
+					deps: {
+						compaction: {
+							...failedFold.compaction,
+							summarize: async () => {
+								if (joined === undefined) {
+									r.store.append(r.conv.id, [noticeMessage("Reminder: water the plants")]);
+									joined = submit(r, "sent while it resumes");
+								}
+								throw new Error("summarizer down");
+							},
+						},
+					},
+					tools: probeTool(() => (++calls === 1 ? "ok" : "y".repeat(30_000))),
+				});
+				try {
+					seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+					expect(await submit(r, "start").done).toEqual({ kind: "completed" });
+					expect(await joined!.done).toEqual({ kind: "completed" });
+					await drain(r);
+					expect(await submit(r, "continue").done).toEqual({ kind: "completed" });
+					const prompts = promptsOf(script);
+					expect(prompts).toHaveLength(4);
+					const resumed = JSON.stringify(prompts[2]);
+					expect(resumed.indexOf("sent while it resumes")).toBeGreaterThan(resumed.lastIndexOf("tool-result"));
+					expect(resumed).not.toContain("water the plants");
+					expectExtends(prompts);
+					expect(JSON.stringify(prompts[3]).split("sent while it resumes")).toHaveLength(2);
+					expect(JSON.stringify(prompts[3]).split("water the plants")).toHaveLength(2);
+				} finally {
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+
 			test(`${route}: a captioned file sent to an app chat`, async () => {
 				const home = useHome("goblin-rt-media-");
 				const file = join(home, "cat.png");
