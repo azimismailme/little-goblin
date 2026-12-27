@@ -84,13 +84,46 @@ export function programRunHomeChat(db: Database, runId: number): string | null {
 	return row?.home ?? null;
 }
 
-function onRecordSql(target: string): string {
-	return `((SELECT MAX(c.memory_excluded) FROM conversations c
-		WHERE c.id = ${target} OR c.id GLOB ${target} || ':*') IS 0)`;
+export function programChatOnRecord(db: Database, target: string): boolean {
+	return db.query<{ on_record: number }, [string]>(`SELECT ${offRecordSql("?1")} IS 0 AS on_record`).get(target)?.on_record === 1;
 }
 
-export function programChatOnRecord(db: Database, target: string): boolean {
-	return db.query<{ on_record: number }, [string]>(`SELECT ${onRecordSql("?1")} AS on_record`).get(target)?.on_record === 1;
+const noticeRouteSchema = z.object({
+	home: z.string().nullable(),
+	name: z.string().nullable(),
+	bot_name: z.string().nullable(),
+});
+
+export function programNoticeRoute(db: Database, programId: number): { home: string | null; label: string } | null {
+	const row = db
+		.query<unknown, [number]>(
+			`WITH route AS (
+				SELECT p.name, p.target, ${appRollDestinationOf("p.target")} AS home_candidate,
+					${offRecordSql("p.target")} IS 0 AS on_record
+				FROM programs p WHERE p.id = ?
+			)
+			SELECT ${homeChatSql("route.home_candidate")} AS home,
+				CASE WHEN route.on_record THEN route.name END AS name,
+				CASE WHEN route.on_record THEN ${customBotSql("route.target")} END AS bot_name
+			FROM route`,
+		)
+		.get(programId);
+	if (row === null) return null;
+	const { home, name, bot_name } = noticeRouteSchema.parse(row);
+	const shown = plainName(name ?? "");
+	const bot = plainName(bot_name ?? "");
+	const owner = bot === "" ? "program" : `${bot}'s program`;
+	return { home, label: shown === "" ? `${owner} #${programId}` : `${owner} "${shown}" (#${programId})` };
+}
+
+function offRecordSql(chat: string): string {
+	return `(SELECT MAX(c.memory_excluded) FROM conversations c
+			 WHERE c.id = ${chat} OR c.id GLOB ${chat} || ':*')`;
+}
+
+function customBotSql(chat: string): string {
+	return `(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
+			 WHERE bc.conversation_id = ${chat} AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}')`;
 }
 
 const ALERT_DETAIL = `WITH ran AS (
@@ -104,9 +137,8 @@ const ALERT_DETAIL = `WITH ran AS (
 		WHERE a.run_id = ?
 	), alert AS (
 		SELECT ran.*,
-			${onRecordSql("ran.ran_in")} AS on_record,
-			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
-			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name,
+			${offRecordSql("ran.ran_in")} IS 0 AS on_record,
+			${customBotSql("ran.ran_in")} AS bot_name,
 			${homeChatSql("ran.home_candidate")} AS home
 		FROM ran
 	)
@@ -321,9 +353,10 @@ export function flushProgramAlerts(
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
-	const deliver = db.transaction((id: number): AlertBell | null => {
+	const deliver = db.transaction((id: number): { shown: boolean; bell: AlertBell | null } => {
 		const row = db.query<unknown, [number]>(ALERT_DETAIL).get(id);
-		if (row === null) return null;
+		if (row === null) return { shown: false, bell: null };
+		let shown = true;
 		let bell: AlertBell | null = null;
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
@@ -332,6 +365,7 @@ export function flushProgramAlerts(
 			bell = { runId: id, body: "A scheduled job had a problem" };
 		} else {
 			const text = alertText(parsed.data, publicUrl);
+			shown = text !== null;
 			if (text !== null) {
 				const report = isReport(parsed.data, publicUrl);
 				notify(text, outsideOrigins(parsed.data, publicUrl), report, report ? null : parsed.data.home);
@@ -339,13 +373,19 @@ export function flushProgramAlerts(
 			}
 		}
 		acknowledge.run(id);
-		return bell;
+		return { shown, bell };
 	});
 	for (const { run_id } of pending.all()) {
 		let bell: AlertBell | null;
 		try {
-			bell = deliver.immediate(run_id);
-			log.info("scheduled execution alert delivered", { runId: run_id });
+			const result = deliver.immediate(run_id);
+			bell = result.bell;
+			log.info(
+				result.shown
+					? "scheduled execution alert delivered"
+					: "scheduled execution alert not shown — nothing to say",
+				{ runId: run_id },
+			);
 		} catch (err) {
 			log.error("scheduled execution alert pending until next scan", err, { runId: run_id });
 			continue;
