@@ -236,7 +236,8 @@ export async function send(
 	// may complete the new run, while the old result remains inspectable. Its mtime
 	// may fall inside the freshness allowance.
 	let archivedPath: string | null = null;
-	deps.delegations.markSending(d.id, new Date());
+	const promptedAt = new Date();
+	deps.delegations.markSending(d.id, promptedAt);
 	{
 		const reportPath = reportPathFor(deps, d);
 		try {
@@ -271,7 +272,6 @@ export async function send(
 			}
 		}
 	}
-	const promptedAt = new Date();
 	try {
 		// Include the report instruction on every prompt so notices have a result channel.
 		await deps.hc.prompt(d.agentName, text + reportNote(deps, d));
