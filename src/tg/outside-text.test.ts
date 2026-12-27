@@ -140,7 +140,7 @@ function rig() {
 const telegramOrigins = (r: ReturnType<typeof rig>, chat: string) =>
 	r.sources.originsOf(chat).filter((origin) => origin.startsWith("telegram:"));
 
-const said = (from: number, text: string, more: Partial<Message> = {}) =>
+const said = (from: number, text: string, more: Pick<Partial<Message>, "forward_origin"> = {}) =>
 	({ message_id: 900, date: 0, chat: { id: OPERATOR, type: "private" }, from: user(from), text, ...more }) as NonNullable<Message["reply_to_message"]>;
 
 describe("text from outside marks the chat that reads it", () => {
