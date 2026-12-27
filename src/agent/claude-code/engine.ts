@@ -14,8 +14,6 @@
 // - No forced toolChoice cuts and no step budget. The loop
 //   detector still journals its state (context landings, completed
 //   calls) for resume parity, but this engine cannot cut.
-// - Rate-limit and auth failures fail loud with distinct text; overflow
-//   rides the existing recovery (compaction + fresh turn).
 //
 // Unverified until the live drift check (live.test.ts): real event
 // stream shapes, usage splits, rate-limit/overflow surface. Output usage
