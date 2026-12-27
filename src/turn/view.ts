@@ -51,6 +51,7 @@ import {
 } from "../handover-message.ts";
 import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import { isBareInterruption } from "./unlanded-progress.ts";
+import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import type { SourceKind } from "../sources.ts";
 
 export interface ViewContext {
@@ -324,20 +325,23 @@ export function incompleteToolCallIds(m: Message): string[] {
 
 export async function buildModelView(
 	ctx: ViewContext,
-	options: {
+	view: {
 		entries: { seq: number; message: Message }[];
 		toolHistory?: { seq: number; message: Message }[];
 		prior: RecallContext[];
 		current: RecallContext | null;
 		partial: Message | null;
+		partialResumes?: boolean;
 		partialInsertLimit?: number;
 		summarySeq: number | null;
 		ownedSeqs?: readonly number[] | ReadonlySet<number>;
 		assertAuthority(): void;
 	},
 ): Promise<PromptMessage[]> {
+	const { entries, afterPartial } = inPromptOrder(view.entries, view.partial);
+	const options = { ...view, entries };
 	const sdkTools = ctx.sdkTools ?? toToolSet(ctx.tools);
-	for (const entry of options.entries) {
+	for (const entry of view.entries) {
 		if (ctx.historyTrusted?.(ctx.convId, entry.seq) === false) {
 			ctx.markUntrustedInput?.(["history:unknown"]);
 		}
@@ -360,10 +364,10 @@ export async function buildModelView(
 		options.current,
 		options.summarySeq,
 	);
-	if (options.partial !== null) baseView.push(options.partial);
+	if (options.partial !== null) baseView.push(options.partial, ...afterPartial.map(({ message }) => message));
 	const storedChanges = storedToolChanges(options.toolHistory ?? options.entries, ctx.convId);
 	const owned = new Set(options.ownedSeqs ?? []);
-	const seqByMessage = new Map(options.entries.map((e) => [e.message, e.seq]));
+	const seqByMessage = new Map(view.entries.map((e) => [e.message, e.seq]));
 	const partialStepCount =
 		options.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
 	const partialInsertLimit = options.partialInsertLimit ?? partialStepCount;
@@ -417,9 +421,15 @@ export async function buildModelView(
 		directText?: string;
 		dataOnly?: boolean;
 	}[] = [];
+	let resumedAt: number | null = null;
 	for (const message of baseView) {
 		const seq = seqByMessage.get(message) ?? null;
 		const isPartial = message === options.partial;
+		if (isPartial && options.partialResumes === true) resumedAt = slots.length;
+		if (isDisplayOnly(message)) {
+			admitModelInput(ctx, message);
+			continue;
+		}
 		if (
 			seq !== null &&
 			(replayedSeqs.has(seq) || suppressedSteerSeqs.has(seq)) &&
@@ -492,11 +502,11 @@ export async function buildModelView(
 		}
 		emitAt(position);
 	}
-	const view = slots.map(({ message }) => message);
-	for (const message of view) admitModelInput(ctx, message);
+	const visible = slots.map(({ message }) => message);
+	for (const message of visible) admitModelInput(ctx, message);
 	const seqByIndex = slots.map(({ seq }) => seq);
 	const prepared = await materializeAttachments(
-		view.map((m) => inlineMentions(m)),
+		visible.map((m) => inlineMentions(m)),
 		ctx.modalities,
 		INLINE_ITEM_MAX_BYTES,
 		ctx.carries,
@@ -533,10 +543,14 @@ export async function buildModelView(
 		}
 		if (folded.size > 0) messages.push(toolMarker([...folded.values()]));
 	}
+	const pendingAfterHead = isToolsInput && !pendingRenderedAtHead ? (ctx.pendingToolChange ?? null) : null;
 	const partialId = options.partial?.id ?? null;
 	let foreignReasoningMessages = 0;
 	let foreignReasoningParts = 0;
 	for (const [i, m] of prepared.entries()) {
+		if (i === resumedAt && pendingAfterHead !== null) {
+			messages.push(...toolChangeMessages(pendingAfterHead, folded, unavailable));
+		}
 		const renderedStart = messages.length;
 		if (slots[i]?.directText !== undefined) {
 			const direct: PromptMessage = { role: "user", content: slots[i]!.directText! };
@@ -618,13 +632,8 @@ export async function buildModelView(
 			for (const message of messages.slice(renderedStart)) unmergeable.add(message);
 		}
 	}
-	if (
-		isToolsInput &&
-		!pendingRenderedAtHead &&
-		ctx.pendingToolChange !== undefined &&
-		ctx.pendingToolChange !== null
-	) {
-		messages.push(...toolChangeMessages(ctx.pendingToolChange, folded, unavailable));
+	if (resumedAt === null && pendingAfterHead !== null) {
+		messages.push(...toolChangeMessages(pendingAfterHead, folded, unavailable));
 	}
 	if (foreignReasoningParts > 0) {
 		log.info("foreign reasoning dropped from the model view", {
