@@ -103,7 +103,7 @@ import { openSources } from "./sources.ts";
 import { checkPublicAdmission, PublicInputError, publicModelEntries } from "./public-input.ts";
 import { appendUnrecordedFailure, replyFromWire } from "./turn/unlanded-progress.ts";
 import type { SourceStore } from "./sources.ts";
-import type { openActionRequests } from "./action-requests.ts";
+import type { ActionRequest, openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
 import { isOperatorChat } from "./targets.ts";
 import { presentActionRequest } from "./app-approvals.ts";
@@ -232,6 +232,7 @@ export class Runtime {
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
+	private readonly runningActions = new Map<number, { conversationId: string; stop: AbortController; ended: Promise<void> }>();
 	private readonly stopListeners: Array<(convId: string) => boolean> = [];
 	private loopWatchdog: { decide: System1Client["decide"]; every: number } | null = null;
 	private turnCounter = 0;
@@ -268,7 +269,7 @@ export class Runtime {
 		return this.mounted;
 	}
 
-	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "restarting"> {
+	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "stopped" | "restarting"> {
 		if (this.closed) return "restarting";
 		const requests = this.deps.actionRequests;
 		if (requests === undefined) return "gone";
@@ -284,6 +285,23 @@ export class Runtime {
 		}
 		if (request === null) return requests.get(id) === null ? "gone" : "settled";
 		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "approved", actor });
+		const stop = new AbortController();
+		const ended = Promise.withResolvers<void>();
+		this.runningActions.set(id, { conversationId: request.conversationId, stop, ended: ended.promise });
+		try {
+			return await this.runClaimedAction(requests, request, stop.signal);
+		} finally {
+			this.runningActions.delete(id);
+			ended.resolve();
+		}
+	}
+
+	private async runClaimedAction(
+		requests: ReturnType<typeof openActionRequests>,
+		request: ActionRequest,
+		signal: AbortSignal,
+	): Promise<"settled" | "expired" | "done" | "failed" | "uncertain" | "stopped" | "restarting"> {
+		const { id } = request;
 		const expire = (reason: string): "expired" => {
 			if (requests.expire(id, reason)) {
 				log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "expired", reason });
@@ -358,6 +376,7 @@ export class Runtime {
 			log.info("action request left for the next boot — runtime closed", { request: id, conversation: request.conversationId, tool: request.tool });
 			return "restarting";
 		}
+		if (signal.aborted) return expire("you stopped it");
 		let started: boolean;
 		try {
 			started = requests.start(id);
@@ -367,23 +386,25 @@ export class Runtime {
 		if (!started) return "settled";
 		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "running" });
 		let outcome: unknown;
-		let state: "done" | "failed" | "uncertain";
+		let state: "done" | "failed" | "uncertain" | "stopped";
+		const call = { toolCallId: `action-request:${id}`, abortSignal: signal };
 		try {
 			outcome = approvedSnapshot !== undefined
 				? tool.executeApprovedSnapshot === undefined
 					? { error: "the approved tool cannot use its verified snapshot" }
-					: await tool.executeApprovedSnapshot(request.args, approvedSnapshot, { toolCallId: `action-request:${id}` })
+					: await tool.executeApprovedSnapshot(request.args, approvedSnapshot, call)
 				: !isHosted(tool) && tool.executeApproved !== undefined
 					? approvedKey === null
 						? { error: "the request predates approval keys" }
-						: await tool.executeApproved(request.args, { requestId: id, key: approvedKey, conversationId: request.conversationId, epoch: request.epoch }, { toolCallId: `action-request:${id}` })
-					: await tool.execute(request.args, { toolCallId: `action-request:${id}` });
+						: await tool.executeApproved(request.args, { requestId: id, key: approvedKey, conversationId: request.conversationId, epoch: request.epoch }, call)
+					: await tool.execute(request.args, call);
 			const failed = outcome !== null && typeof outcome === "object" && "error" in outcome;
 			state = failed ? "failed" : "done";
 		} catch (err) {
 			outcome = { error: err instanceof Error ? err.message : String(err) };
 			state = "uncertain";
 		}
+		if (signal.aborted) state = "stopped";
 		requests.finish(id, state, outcome);
 		log[state === "uncertain" ? "warn" : "info"]("action request state changed", {
 			request: id,
@@ -394,7 +415,9 @@ export class Runtime {
 		const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
 		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000).toWellFormed();
 		const outcomeError = z.object({ error: z.unknown() }).safeParse(outcome);
-		const notice = state === "uncertain"
+		const notice = state === "stopped"
+			? `You stopped approved action ${id} (${request.tool}) while it ran. Some or all of its work may already be done. It will not run again.\nIt reported: ${rendered}`
+			: state === "uncertain"
 			? `Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`
 			: state === "failed"
 				? `Approved action ${id} (${request.tool}) failed: ${String(outcomeError.success ? outcomeError.data.error : "unknown error")}`
@@ -403,6 +426,25 @@ export class Runtime {
 					: `Approved action ${id} (${request.tool}) ran.\n${rendered}`;
 		this.appendActionNotice(request.conversationId, notice, id, request.tool);
 		return state;
+	}
+
+	async stopActionRequest(id: number): Promise<void> {
+		const running = this.runningActions.get(id);
+		if (running === undefined) return;
+		log.info("action request stop asked", { request: id, conversation: running.conversationId });
+		running.stop.abort();
+		await running.ended;
+	}
+
+	private stopActions(convId: string): boolean {
+		let stopped = false;
+		for (const [id, running] of this.runningActions) {
+			if (running.conversationId !== convId) continue;
+			log.info("action request stop asked", { request: id, conversation: convId });
+			running.stop.abort();
+			stopped = true;
+		}
+		return stopped;
 	}
 
 	private appendActionNotice(conversationId: string, text: string, id: number, tool: string): void {
@@ -673,12 +715,14 @@ export class Runtime {
 			);
 		}
 		let childrenStopped = false;
+		let actionsStopped = false;
 		if (!this.closed) {
 			this.noteStopped(convId);
 			childrenStopped = this.announceStop(convId);
+			actionsStopped = this.stopActions(convId);
 		}
 		const dropped = this.lanes.dropAll(convId);
-		const stopped = dropped.stopped || childrenStopped;
+		const stopped = dropped.stopped || childrenStopped || actionsStopped;
 		const notSent = dropped.turns
 			.filter((turn) => turn.pending !== undefined)
 			.map((turn) => ({ id: turn.pending!.id, message: turn.message }));
@@ -701,7 +745,7 @@ export class Runtime {
 		}
 		const reviewsCancelled = this.reviewer ? this.reviewer.cancelReviews(convId) : 0;
 		if (stopped) {
-			log.info(dropped.stopped ? "turn stopped" : "waiting children stopped", {
+			log.info(dropped.stopped ? "turn stopped" : childrenStopped ? "waiting children stopped" : "approved actions stopped", {
 				conversation: convId,
 				epoch,
 				reviewsCancelled,

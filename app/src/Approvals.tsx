@@ -241,11 +241,37 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	const [artifact, setArtifact] = useState(() =>
 		request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null,
 	);
+	const [running, setRunning] = useState(request.state === "running");
+	const [stopping, setStopping] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const cardRef = useRef<HTMLElement | null>(null);
 	const decidedHere = useRef(false);
 	const publicParsed = request.tool === "public_lookup" ? parsePublicLookupArgs(request.args) : null;
 	const outcomeText = outcome === "mismatch" ? "This request changed. Nothing ran." : outcome;
+	const binding = {
+		key: request.key ?? null,
+		...(publicParsed?.ok ? { brief: publicParsed.brief } : {}),
+	};
+	const stop = async () => {
+		setStopping(true);
+		setError(null);
+		try {
+			const result = await decideActionApproval(token, request.id, "stop", binding);
+			if (result.status === "settled") return;
+			if (settled) setOutcome(result.status);
+			setRunning(false);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setStopping(false);
+		}
+	};
+	const stopButton = running && (
+		<button type="button" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping…" : "Stop"}</button>
+	);
+	const stoppedNote = outcome === "stopped" && (
+		<p>You stopped this while it ran. Some or all of its work may already be done. It will not run again.</p>
+	);
 	useEffect(() => {
 		if (settled && decidedHere.current) cardRef.current?.focus();
 	}, [settled]);
@@ -253,12 +279,10 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 		if (busy || settled) return;
 		decidedHere.current = true;
 		setBusy(true);
+		setRunning(action === "approve");
 		setError(null);
 		try {
-			const result = await decideActionApproval(token, request.id, action, {
-				key: request.key ?? null,
-				...(publicParsed?.ok ? { brief: publicParsed.brief } : {}),
-			});
+			const result = await decideActionApproval(token, request.id, action, binding);
 			setSettled(true);
 			setOutcome(result.status);
 			setArtifact(result.status === "done" && request.tool === "artifact" ? artifactOf(result.outcome) : null);
@@ -271,6 +295,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
 			setBusy(false);
+			setRunning(false);
 		}
 	};
 	if (publicParsed !== null && !publicParsed.ok) {
@@ -299,6 +324,8 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
 				{busy && <span className="cap" role="status">Working…</span>}
 			</div>}
+			{stoppedNote}
+			{stopButton}
 			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
 			{error !== null && <p role="alert" className="error">{error}</p>}
@@ -322,6 +349,8 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
 			{busy && <span className="cap" role="status">Working…</span>}
 		</div>}
+		{stoppedNote}
+		{stopButton}
 		{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 		{error !== null && <p role="alert" className="error">{error}</p>}
 	</article>;

@@ -1155,6 +1155,120 @@ describe("runtime action requests", () => {
 		}
 	});
 
+	function stoppable(finish: "throw" | "error" | "result") {
+		const entered = deferred<void>();
+		const seen = { runs: 0 };
+		const r = rig({
+			toolMaker: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ value: z.string() }),
+					execute: async (_input, { abortSignal }) => {
+						seen.runs++;
+						if (abortSignal === undefined) throw new Error("the action got no abort signal");
+						entered.resolve();
+						await new Promise<void>((resolve) => abortSignal.addEventListener("abort", () => resolve(), { once: true }));
+						if (finish === "throw") abortSignal.throwIfAborted();
+						return finish === "error" ? { error: "cut" } : { written: 3 };
+					},
+				}),
+			}),
+		});
+		return { r, entered, seen, request: requestFor(r, "write_file", { value: "x" }) };
+	}
+
+	for (const finish of ["throw", "error", "result"] as const) {
+		test(`Stop ends a running approved action that answers with a ${finish}, says so and never runs it again`, async () => {
+			const { r, entered, seen, request } = stoppable(finish);
+			try {
+				const running = r.runtime.runActionRequest(request.id, "app");
+				await entered.promise;
+				expect(r.runtime.stop(r.conv.id).stopped).toBe(true);
+				expect(await running).toBe("stopped");
+				expect(r.actionRequests.get(request.id)?.state).toBe("stopped");
+				const history = JSON.stringify(r.store.history(r.conv.id));
+				expect(history).toContain("Some or all of its work may already be done. It will not run again.");
+				if (finish === "result") expect(history).toContain("written");
+				expect(await r.runtime.runActionRequest(request.id, "app")).toBe("settled");
+				r.actionRequests.recover();
+				expect(r.actionRequests.get(request.id)?.state).toBe("stopped");
+				expect(seen.runs).toBe(1);
+			} finally {
+				await r.runtime.shutdown();
+				r.store.close();
+			}
+		}, 2_000);
+	}
+
+	test("Stop on the card ends only that action; Stop in another chat leaves it alone", async () => {
+		const { r, entered, request } = stoppable("throw");
+		try {
+			const running = r.runtime.runActionRequest(request.id, "app");
+			await entered.promise;
+			const other = r.store.resolve(appAddress("another-chat"), paths.workspace());
+			r.runtime.stop(other.id);
+			expect(r.actionRequests.get(request.id)?.state).toBe("running");
+			const epoch = r.store.epochOf(r.conv.id);
+			await r.runtime.stopActionRequest(request.id);
+			expect(r.actionRequests.get(request.id)?.state).toBe("stopped");
+			expect(r.store.epochOf(r.conv.id)).toBe(epoch);
+			expect(await running).toBe("stopped");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	}, 2_000);
+
+	test("a Stop while the target is still being checked means nothing runs", async () => {
+		const checking = deferred<void>();
+		const release = deferred<void>();
+		let runs = 0;
+		const r = rig({
+			toolMaker: () => ({
+				artifact: {
+					...defineTool({
+						description: "artifact",
+						input: z.object({ path: z.string() }),
+						execute: () => ({ ok: true }),
+					}),
+					approvalSnapshot: async () => {
+						checking.resolve();
+						await release.promise;
+						return { target: { kind: "artifact", sha256: "same" }, snapshot: "bytes" };
+					},
+					executeApprovedSnapshot: () => {
+						runs++;
+						return { ok: true };
+					},
+				},
+			}),
+		});
+		try {
+			const request = r.actionRequests.file({
+				conversationId: r.conv.id,
+				runId: "run-stop",
+				toolCallId: "call-stop",
+				epoch: r.store.epochOf(r.conv.id)!,
+				tool: "artifact",
+				args: { path: "a" },
+				target: { kind: "artifact", sha256: "same" },
+				origins: [],
+			});
+			const running = r.runtime.runActionRequest(request.id, "app");
+			await checking.promise;
+			const stopped = r.runtime.stopActionRequest(request.id);
+			release.resolve();
+			await stopped;
+			expect(await running).toBe("expired");
+			expect(runs).toBe(0);
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("Nothing ran.");
+		} finally {
+			release.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	}, 2_000);
+
 	test("a huge approved result reaches the chat cut short and still readable", async () => {
 		const r = rig({
 			toolMaker: () => ({

@@ -899,7 +899,7 @@ export interface AppActionRequest {
 }
 
 export interface AppActionDecisionResponse {
-	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "declined" | "mismatch";
+	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "stopped" | "declined" | "mismatch";
 	outcome?: unknown;
 }
 

@@ -540,6 +540,43 @@ test("a public lookup card shows the brief first and posts one keyed approval", 
 	expect(focused === card).toBe(true);
 });
 
+test("a running action can be stopped from its card, and the card says what that means", async () => {
+	const approved = Promise.withResolvers<Response>();
+	const sent: unknown[] = [];
+	globalThis.fetch = Object.assign(
+		async (_url: unknown, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body)) as { action: string };
+			sent.push(body.action);
+			if (body.action === "approve") return approved.promise;
+			approved.resolve(Response.json({ status: "stopped" }));
+			return Response.json({ status: "stopped" });
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={ACTION} />));
+	expect(cardButton("Stop")).toBeUndefined();
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => cardButton("Stop")?.click());
+	expect(sent).toEqual(["approve", "stop"]);
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(container.textContent).toContain("Some or all of its work may already be done. It will not run again.");
+	expect(cardButton("Stop")).toBeUndefined();
+	expect(cardButton("Approve")).toBeUndefined();
+});
+
+test("a card opened while its action runs also offers Stop", async () => {
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ status: "stopped" }),
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={{ ...ACTION, state: "running" }} />));
+	await act(async () => cardButton("Stop")?.click());
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
+});
+
 test("a public lookup card with a hidden character shows only the alert and Decline", async () => {
 	globalThis.fetch = Object.assign(
 		async () => Response.json({ status: "declined" }),
