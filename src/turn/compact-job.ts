@@ -103,6 +103,7 @@ export async function runCompactJob(
 				...(deps.makePrefix !== undefined
 					? {
 							prefix: (foldedThroughSeq: number) =>
+								// oxlint-disable-next-line typescript/no-non-null-assertion -- this property is only added when deps.makePrefix is set
 								deps.makePrefix!(conv, modelRef, controller.signal, foldedThroughSeq),
 						}
 					: {}),

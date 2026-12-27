@@ -103,11 +103,11 @@ export type {
 };
 
 export function toolNames(tools: Tools): string[] {
-	return Object.keys(tools).filter((name) => isDeclared(tools[name]!));
+	return Object.entries(tools).filter(([, tool]) => isDeclared(tool)).map(([name]) => name);
 }
 
 export function commandToolNames(tools: Tools): string[] {
-	return Object.keys(tools).filter((name) => !isDeclared(tools[name]!));
+	return Object.entries(tools).filter(([, tool]) => !isDeclared(tool)).map(([name]) => name);
 }
 
 export interface MakeToolsOptions {

@@ -412,11 +412,11 @@ export async function buildModelView(
 			message.role === "user"
 		)
 			continue;
-		if (message.role !== "assistant" || !insertsByMessage.has(message.id)) {
+		const inserts = message.role === "assistant" ? insertsByMessage.get(message.id) : undefined;
+		if (inserts === undefined) {
 			slots.push({ message, seq, replayed: false, partial: isPartial });
 			continue;
 		}
-		const inserts = insertsByMessage.get(message.id)!;
 		const byPosition = new Map<number, TurnInsertItem[]>();
 		for (const insert of inserts) {
 			byPosition.set(insert.step, [...(byPosition.get(insert.step) ?? []), ...insert.items]);

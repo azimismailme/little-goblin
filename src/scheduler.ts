@@ -779,6 +779,7 @@ function considerRetry(
 		});
 		return false;
 	}
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- attempt >= delays.length returned false above
 	const delayMs = delays[attempt]!;
 	log.info("schedule fire retry scheduled", {
 		program: program.id,

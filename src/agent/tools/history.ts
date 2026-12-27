@@ -446,8 +446,10 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 					if (rows.length === 0) {
 						return `No messages at conversation "${input.conversation}" near seq ${input.seq}.`;
 					}
+					/* oxlint-disable typescript/no-non-null-assertion -- an empty rows returned just above */
 					const first = rows[0]!.seq;
 					const last = rows[rows.length - 1]!.seq;
+					/* oxlint-enable typescript/no-non-null-assertion */
 					const header = `[${conv.title ?? "(untitled)"}] (${conv.id}) — seq ${first}–${last}`;
 					const body = rows.map((r) => {
 						const rendered = renderEventText(r.message);

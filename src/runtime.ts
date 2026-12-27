@@ -408,6 +408,7 @@ export class Runtime {
 			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
 		}
 		const seqs = this.deps.store.append(conv.id, [message]);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message, and one was passed
 		return this.admit(conv, message, sink, seqs[0]!);
 	}
 
@@ -642,8 +643,7 @@ export class Runtime {
 		if (!this.closed) this.noteStopped(convId);
 		const dropped = this.lanes.dropAll(convId);
 		const notSent = dropped.turns
-			.filter((turn) => turn.pending !== undefined)
-			.map((turn) => ({ id: turn.pending!.id, message: turn.message }));
+			.flatMap(({ pending, message }) => (pending === undefined ? [] : [{ id: pending.id, message }]));
 		for (const item of notSent) {
 			log.info("app pending input not sent", {
 				conversation: convId,
@@ -681,11 +681,13 @@ export class Runtime {
 		if (pending.length === 0) return;
 		const claimed = this.deps.store.db.transaction(() =>
 			pending.map((turn) => {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- pending was filtered to turns that have it
 				const meta = turn.pending!;
 				const row = this.pendingInputs.take(convId, meta.id);
 				if (row === null) {
 					throw new Error(`pending input ${meta.id} missing from ${convId} during claim`);
 				}
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message, and one was passed
 				const seq = this.deps.store.append(convId, [row.message])[0]!;
 				return { turn, id: meta.id, seq };
 			}),
@@ -760,7 +762,7 @@ export class Runtime {
 				}
 				if (lastTurn.epoch !== target.epoch) return null;
 				const claudeStep = seam.claudePrefixStep?.(target, modelRef) ?? null;
-				const engine = this.deps.engines.find((candidate): candidate is ClaudeEngine =>
+				const engine = this.deps.engines.find((candidate): candidate is ClaudeEngine & Required<Pick<ClaudeEngine, "forkSummarize">> =>
 					candidate.id === "claude-code" &&
 					"forkSummarize" in candidate &&
 					typeof candidate.forkSummarize === "function",
@@ -817,7 +819,7 @@ export class Runtime {
 										: turn.text,
 								),
 							].join("\n\n");
-							return engine.forkSummarize!({
+							return engine.forkSummarize({
 								conversationId: target.id,
 								modelRef,
 								step: claudeStep,
@@ -1037,7 +1039,7 @@ export class Runtime {
 		if (stranded.length === 0) throw err;
 		log.error("queued input could not be written — left unsent", err, {
 			conversation: convId,
-			pendingIds: stranded.map((turn) => turn.pending!.id),
+			pendingIds: stranded.flatMap((turn) => turn.pending?.id ?? []),
 		});
 		this.lanes.emitConversation(convId, { type: "pending" });
 		const message = `that message was not sent: ${err instanceof Error ? err.message : String(err)}`;
@@ -1111,10 +1113,12 @@ export class Runtime {
 			{
 				convId,
 				watchdog: this.loopWatchdog,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 				request: messageText(turns[0]!.message),
 			},
 			recovery?.loop,
 		);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 		const sink = turns[0]!.sink;
 		let admittedEpoch: number | undefined;
 		const notifyAll = async (done: TurnDone) => {
@@ -1334,12 +1338,14 @@ export class Runtime {
 		const delivery = sinkDelivery(sink, a.checkAuthority);
 		const steerGate = { armed: false };
 		let stepRules: StepRules | null = null;
+		const actionRequests = this.deps.actionRequests;
 		const auth = openToolAuthority({
 			conv,
 			convId,
 			epoch,
 			makeTools: this.getMount().makeTools,
 			delivery,
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 			sourceMessageId: () => turns[turns.length - 1]!.message.id,
 			ownsScheduledRun: (id) => {
 				a.checkAuthority();
@@ -1368,7 +1374,7 @@ export class Runtime {
 			noteSkillWrite: (skill) => a.progress.skillsWritten.add(skill),
 			sources: this.sources,
 			onActionRequested: () => a.state.noteActionRequested(),
-			...(this.deps.actionRequests === undefined
+			...(actionRequests === undefined
 				? {}
 				: {
 						fileActionRequest: async (call: {
@@ -1381,7 +1387,7 @@ export class Runtime {
 							if (channelOf(convId) !== "app" || conv.agentType !== null) {
 								return { refused: "This action needs approval; start an app chat to request it." };
 							}
-							const store = this.deps.actionRequests!;
+							const store = actionRequests;
 							const previous = store.getForCall(convId, call.runId, call.toolCallId);
 							if (previous !== null) return { id: previous.id };
 							if (store.pendingCount(convId) >= 5) {

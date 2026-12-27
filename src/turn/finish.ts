@@ -298,10 +298,9 @@ export function submitTurnReview(deps: ReviewDeps): void {
 		toolInventory: (() => {
 			const tools = deps.tools;
 			if (tools === undefined) return [];
-			return Object.keys(tools)
-				.sort()
-				.map((name) => {
-					const tool = tools[name]!;
+			return Object.entries(tools)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([name, tool]) => {
 					const d = "hosted" in tool ? undefined : tool.description;
 					return { name, description: (typeof d === "string" ? d : "").slice(0, 200) };
 				});

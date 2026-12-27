@@ -50,7 +50,7 @@ const actionRule = (
 ) => (input: unknown): ToolRule => {
 	const parsed = actionInput.safeParse(input);
 	if (!parsed.success) return FAIL_CLOSED;
-	return Object.hasOwn(actions, parsed.data.action) ? actions[parsed.data.action]! : fallback;
+	return (Object.hasOwn(actions, parsed.data.action) ? actions[parsed.data.action] : undefined) ?? fallback;
 };
 const sourceLookup: ToolRule = { read: "lookup", acts: false };
 const untrustedRead: ToolRule = { read: "untrusted", acts: false };
@@ -284,7 +284,7 @@ export const EXTRA_POLICY: Record<string, ToolPolicy> = {
 
 export function policyOf(name: string): ToolPolicy {
 	if (Object.hasOwn(TOOL_POLICY, name)) return TOOL_POLICY[name as ToolName];
-	return Object.hasOwn(EXTRA_POLICY, name) ? EXTRA_POLICY[name]! : CONSERVATIVE_POLICY;
+	return (Object.hasOwn(EXTRA_POLICY, name) ? EXTRA_POLICY[name] : undefined) ?? CONSERVATIVE_POLICY;
 }
 
 export function toolLogArgument(name: string, input: unknown): string {

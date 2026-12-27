@@ -133,10 +133,12 @@ export function commandRuntime(opts: {
 	const stdinHint = (name: string): string => {
 		const hasAction = name === "<command>"
 			? allowed.some(([, tool]) => (zodInputJsonSchema(tool.input) as { properties?: Record<string, unknown> }).properties?.action !== undefined)
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- help() returns before this for a name that schemas lacks
 			: (zodInputJsonSchema(schemas.get(name)!) as { properties?: Record<string, unknown> }).properties?.action !== undefined;
 		return `A value of - reads that option from stdin, so multi-line text can come from a pipe or a heredoc:\n  goblin ${name}${hasAction ? " <action>" : ""} --<option> - <<'EOF'\n  ...\n  EOF\n`;
 	};
 	const usage = (name: string): string => {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- help() passes only names that schemas has
 		const json = zodInputJsonSchema(schemas.get(name)!) as {
 			properties?: Record<string, PropertySchema>;
 			required?: string[];
@@ -188,6 +190,7 @@ export function commandRuntime(opts: {
 		const task = (async () => {
 			const argv = req.argv;
 			if (argv.length === 0 || isHelp(argv[0])) return respond(help());
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- an empty argv returned just above
 			const name = argv.shift()!;
 			if (isHelp(argv[0])) return respond(help(name));
 			const schema = schemas.get(name);
@@ -207,6 +210,7 @@ export function commandRuntime(opts: {
 			let invoked = false;
 			try {
 				for (let i = 0; i < argv.length; i += 2) {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- i < argv.length bounds the index
 					const flag = argv[i]!;
 					const raw = argv[i + 1];
 					if (!flag.startsWith("--")) throw new Error(`unexpected "${flag}". Quote a value that has spaces, and put an option name before each value. Run goblin ${name} --help`);

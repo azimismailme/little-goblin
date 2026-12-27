@@ -463,6 +463,7 @@ export function makeVisionDepsFor(deps: {
 		const cfg = configRef.current;
 		if (!cfg.vision) return undefined;
 		if (cfg.vision.mode !== "always") {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- a turn or a compaction captures the model first, and an app chat stores it, so an approved action has it too
 			const { provider, modelId } = splitModelRef(conv.model!);
 			const mods = inputModalitiesCached(provider, modelId);
 			const p = cfg.providers[provider];

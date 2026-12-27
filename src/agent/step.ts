@@ -57,6 +57,11 @@ export interface StepBuilderDeps {
 	claudeEngine?: ClaudeEngine | undefined;
 }
 
+function capturedModel(conv: Conversation): string {
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- captureConversationSettings fills the model before a turn or a compaction reaches the step builder
+	return conv.model!;
+}
+
 export function makeStepBuilder(
 	deps: StepBuilderDeps,
 ): Pick<RuntimeDeps, "buildStep" | "compaction"> {
@@ -66,6 +71,7 @@ export function makeStepBuilder(
 		editHistory: boolean,
 		checkAuthority: () => void,
 	) =>
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- fenceTools returns a tool for every name it is given
 		fenceTools({
 			tools: {
 				note: noteTool({
@@ -180,7 +186,7 @@ export function makeStepBuilder(
 					),
 			};
 			const cfg = configRef.current;
-			const modelRef = conv.model!;
+			const modelRef = capturedModel(conv);
 			const { provider, modelId } = splitModelRef(modelRef);
 			const p = cfg.providers[provider];
 			const kind = p?.kind ?? "";
@@ -291,7 +297,7 @@ export function makeStepBuilder(
 			};
 		},
 		compaction: {
-			modelRef: (conv) => conv.model!,
+			modelRef: capturedModel,
 			prefixStep: async (conv, modelRef) => {
 				const cfg = configRef.current;
 				const { provider } = splitModelRef(modelRef);
@@ -355,7 +361,7 @@ export function makeStepBuilder(
 			// account catalog first, same precedence as buildStep.
 			contextWindow: async (conv) => {
 				const cfg = configRef.current;
-				const { provider, modelId } = splitModelRef(conv.model!);
+				const { provider, modelId } = splitModelRef(capturedModel(conv));
 				const p = cfg.providers[provider];
 				if (p?.kind === "codex") {
 					const codex = codexContextWindow(modelId, p.authFile);

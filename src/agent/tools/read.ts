@@ -97,12 +97,15 @@ function withinLevenshtein(a: string, b: string, max: number): boolean {
 		let rowMin = i;
 		for (let j = 1; j <= b.length; j++) {
 			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+			/* oxlint-disable typescript/no-non-null-assertion -- prev holds b.length + 1 entries, cur is filled up to j, and j <= b.length */
 			cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + cost);
 			rowMin = Math.min(rowMin, cur[j]!);
+			/* oxlint-enable typescript/no-non-null-assertion */
 		}
 		if (rowMin > max) return false;
 		prev = cur;
 	}
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- prev always holds b.length + 1 entries
 	return prev[b.length]! <= max;
 }
 

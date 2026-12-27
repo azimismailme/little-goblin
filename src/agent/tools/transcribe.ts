@@ -22,6 +22,7 @@ export function wrapTranscript(text: string): string {
 			while (remaining.length > TRANSCRIPT_LINE_CHARS) {
 				let breakAt = -1;
 				for (let i = TRANSCRIPT_LINE_CHARS - 1; i >= 0; i--) {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- i < TRANSCRIPT_LINE_CHARS < remaining.length bounds the index
 					if (/\s/u.test(remaining[i]!)) {
 						breakAt = i;
 						break;
