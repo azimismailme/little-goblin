@@ -1,6 +1,7 @@
 import { convertToModelMessages, type ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
-import { toToolSet } from "./ai-sdk-tools.ts";
+import { storedResultTool, toToolSet, withStoredResults } from "./ai-sdk-tools.ts";
+import { textScreenshotResult } from "../tool-results.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
 import {
@@ -80,6 +81,7 @@ export interface ViewContext {
 	markUntrustedInput?: (origins: string[]) => void;
 	historyTrusted?: (conversationId: string, seq: number) => boolean;
 	summarySource?: { id: string; key: string; bytes: string };
+	rawToolResults?: ReadonlyMap<string, number>;
 }
 
 function admitModelInput(ctx: ViewContext, message: Message): void {
@@ -297,6 +299,27 @@ function dropForeignReasoning(
 	return { message: { ...m, parts }, dropped };
 }
 
+function resultToolsFor(
+	ctx: ViewContext,
+	tools: ToolSet,
+	message: Message,
+	seq: number | null,
+	isPartial: boolean,
+): ToolSet {
+	const out = { ...tools };
+	if (ctx.tools.screenshot === undefined) {
+		const madeByModel = (message.metadata as { model?: unknown } | undefined)?.model;
+		const seesImages =
+			ctx.carries("image/png", "tool-result") &&
+			(isPartial || madeByModel === ctx.modelRef || ctx.modalities?.has("image") === true);
+		if (!seesImages) out.screenshot = storedResultTool(textScreenshotResult);
+	}
+	for (const [name, throughSeq] of ctx.rawToolResults ?? []) {
+		if (seq !== null && seq <= throughSeq) delete out[name];
+	}
+	return out;
+}
+
 interface SkillInvocation {
 	name: string;
 	body: string | null;
@@ -330,13 +353,14 @@ export async function buildModelView(
 		prior: RecallContext[];
 		current: RecallContext | null;
 		partial: Message | null;
+		partialSeq?: number;
 		partialInsertLimit?: number;
 		summarySeq: number | null;
 		ownedSeqs?: readonly number[] | ReadonlySet<number>;
 		assertAuthority(): void;
 	},
 ): Promise<PromptMessage[]> {
-	const sdkTools = ctx.sdkTools ?? toToolSet(ctx.tools);
+	const resultTools = withStoredResults(ctx.sdkTools ?? toToolSet(ctx.tools), ctx.tools);
 	for (const entry of options.entries) {
 		if (ctx.historyTrusted?.(ctx.convId, entry.seq) === false) {
 			ctx.markUntrustedInput?.(["history:unknown"]);
@@ -577,6 +601,13 @@ export async function buildModelView(
 			foreignReasoningMessages += 1;
 			foreignReasoningParts += foreignReasoning;
 		}
+		const messageTools = resultToolsFor(
+			ctx,
+			resultTools,
+			originScoped,
+			entrySeq ?? (slots[i]?.partial === true ? (options.partialSeq ?? null) : null),
+			slots[i]?.partial === true && options.partialSeq === undefined,
+		);
 		const unfinished = incompleteToolCallIds(originScoped);
 		if (unfinished.length > 0 && m.id === partialId) {
 			log.info("recovery partial ends on an unfinished tool call — dropped from the model view", {
@@ -594,7 +625,7 @@ export async function buildModelView(
 		try {
 			messages.push(
 				...(await convertToModelMessages([originScoped], {
-					tools: sdkTools,
+					tools: messageTools,
 					ignoreIncompleteToolCalls: true,
 				})),
 			);
@@ -606,7 +637,7 @@ export async function buildModelView(
 			});
 			messages.push(
 				...(await convertToModelMessages([unconvertiblePlaceholder(originScoped)], {
-					tools: sdkTools,
+					tools: messageTools,
 					ignoreIncompleteToolCalls: true,
 				})),
 			);

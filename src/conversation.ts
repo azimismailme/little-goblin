@@ -44,6 +44,7 @@ import type { ConversationMetaPatch, ModelSettings } from './conversation-settin
 import { lockOnBegin, SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
 import { toConversation } from './conversation-read.ts';
 import type { AppConversationSummary, Conversation, ConversationReads } from './conversation-read.ts';
+import { rawToolResults } from "./raw-tool-results.ts";
 
 // Called at admission (and manual compaction), never at submit time:
 // a queued turn sees the latest settings, a running turn keeps its copy.
@@ -223,6 +224,7 @@ export interface ConversationStore extends ConversationReads {
 	savePromptSnapshot(id: string, text: string, sources: string[], toolsJson?: string | null): void;
 	setPromptSnapshotTools(id: string, toolsJson: string): void;
 	saveLastTurnTools(id: string, epoch: number, toolsJson: string | null): void;
+	rawToolResults(id: string): ReadonlyMap<string, number>;
 	lastTurnTools(id: string): { epoch: number; tools: unknown[]; json: string } | null;
 	// Compaction busts the prompt prefix anyway — the snapshot rebuilds
 	// from current files on the next turn.
@@ -620,6 +622,7 @@ export function openStore(dbPath: string): ConversationStore {
 			);
 		},
 
+		rawToolResults: (id) => rawToolResults(db, id),
 		lastTurnTools(id) {
 			const row = db
 				.query<{ epoch: number; tools_json: string }, [string]>(
