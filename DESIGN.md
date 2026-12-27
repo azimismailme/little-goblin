@@ -72,7 +72,8 @@ the provider actually cached; see
 [`cache-pruning.test.ts`](src/cache-pruning.test.ts).
 Goblin records mid-turn inserts on the landed reply and replays them at the
 same step in the next view; history saved before this change keeps its old
-rendering (#968, #969).
+rendering (#968, #969). Parallel tool calls run and are sent in the order the
+model started them, live and in the next view.
 
 [Frozen tools](GLOSSARY.md) are owned by
 [`frozen-tools.ts`](src/agent/frozen-tools.ts): it stamps a chat's first
