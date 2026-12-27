@@ -137,7 +137,6 @@
 				"src/wake.ts"
 			],
 			"rules": {
-				"typescript/no-unsafe-argument": "off",
 				"typescript/no-unsafe-return": "off",
 				"typescript/no-unsafe-type-assertion": "off"
 			}
