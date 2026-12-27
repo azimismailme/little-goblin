@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { DeliveryApi } from "./tg/delivery.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { openStore } from "./conversation.ts";
+import { ensureConversationSchema } from "./conversation-schema.ts";
 import { openSources } from "./sources.ts";
 import { appAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
@@ -2066,6 +2067,68 @@ describe("fresh program runs", () => {
 		h.store.setMeta(chat, { memoryExcluded: false });
 		expect(h.store.searchHistory("zanzibar", 10)).toHaveLength(1);
 		await submittedSink(h, 0).onDone({ kind: "completed" });
+	});
+
+	async function ranAbout(h: Harness, program: Program, word: string, at = new Date()): Promise<string> {
+		const n = h.submitted.length;
+		fireScheduled(h.deps, program, at);
+		const chat = h.deps.programs.runs.latest(program.id)?.conversationId;
+		if (chat == null) throw new Error("fresh run has no chat");
+		h.store.append(chat, [userMessage([{ type: "text", text: `About ${word}.` }])]);
+		await submittedSink(h, n).onDone({ kind: "completed" });
+		return chat;
+	}
+
+	test("memory off takes a chat's older runs out of search, and memory on does not bring them back", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		const other = h.deps.programs.create(
+			{ name: "other", cron: "* * * * *", charter: "c", address: { target: h.store.resolve(appAddress("elsewhere"), "/w").id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const old = await ranAbout(h, program, "zanzibar");
+		await ranAbout(h, other, "madagascar");
+		expect(h.store.searchHistory("zanzibar", 10)).toHaveLength(1);
+
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		expect(h.store.get(old)?.memoryExcluded).toBe(true);
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		expect(h.store.searchHistory("madagascar", 10)).toHaveLength(1);
+
+		h.store.setMeta(pinned.id, { memoryExcluded: false });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		await ranAbout(h, program, "seychelles", new Date(Date.now() + 60_000));
+		expect(h.store.searchHistory("seychelles", 10)).toHaveLength(1);
+	});
+
+	test.each(["left the run history", "belongs to a deleted program"])("memory off still reaches an older run that %s", async (state) => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		await ranAbout(h, program, "zanzibar");
+		if (state === "left the run history") h.store.db.run("DELETE FROM program_runs");
+		else h.deps.programs.remove(program.id);
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+	});
+
+	test("older runs follow their program when its chat is deleted", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		await ranAbout(h, program, "zanzibar");
+		h.store.rollApp(config);
+		h.store.deleteConversation(pinned.id);
+		h.store.setMeta(h.deps.programs.get(program.id)!.target, { memoryExcluded: true });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+	});
+
+	test("a database from before this rule links the runs it still has to their chat", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		await ranAbout(h, program, "zanzibar");
+		h.store.db.run("ALTER TABLE conversations DROP COLUMN program_home");
+		ensureConversationSchema(h.store.db);
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
 	});
 
 	test.each([

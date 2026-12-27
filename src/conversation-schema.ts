@@ -89,6 +89,21 @@ function ensureEventIndex(db: Database, index: EventIndex, tokenizer: string): v
 	}
 }
 
+function addProgramHome(db: Database): void {
+	db.transaction(() => {
+		db.run("ALTER TABLE conversations ADD COLUMN program_home TEXT");
+		const tables = db
+			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('programs', 'program_runs')")
+			.get();
+		if (tables?.n !== 2) return;
+		const linked = db.run(`UPDATE conversations SET program_home = (
+				SELECT p.target FROM program_runs r JOIN programs p ON p.id = r.program_id
+				WHERE r.id = conversations.program_run_id
+			) WHERE program_run_id IS NOT NULL`).changes;
+		log.info("run chats linked to their program's chat", { runs: linked });
+	})();
+}
+
 export function ensureConversationSchema(db: Database): void {
 	db.run(`
 			CREATE TABLE IF NOT EXISTS conversations (
@@ -190,6 +205,7 @@ export function ensureConversationSchema(db: Database): void {
 	if (!convCols.has("program_run_id")) {
 		db.run("ALTER TABLE conversations ADD COLUMN program_run_id INTEGER");
 	}
+	if (!convCols.has("program_home")) addProgramHome(db);
 	// The epoch high-water mark outlives its conversation row: a deleted
 	// id's final epoch is recorded on delete, and every later mint of the
 	// same id starts above it — a turn that captured a token under the old

@@ -869,6 +869,32 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("memory off also cancels waiting saves of the chat's older program runs", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const home = store.resolve(appAddress("chat-01"), "/w");
+			const run = store.resolve(appAddress("run-01"), "/w");
+			store.db.run("UPDATE conversations SET program_home = ? WHERE id = ?", [home.id, run.id]);
+			const op = store.memoryQueue.enqueue("0".repeat(64), {
+				id: "exchange/app/run-01/1/a",
+				content: "Operator: hi\nGoblin: hello",
+				timestamp: new Date().toISOString(),
+				conversationId: run.id,
+				sourceIds: ["u1", "a1"],
+			});
+			const off = await call("/api/app/conversations/chat-01/memory", {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ memoryExcluded: true }),
+			});
+			expect(await off.json()).toEqual({ memoryExcluded: true, cancelled: 1 });
+			expect(store.memoryQueue.get(op)).toBeNull();
+			expect(store.get(run.id)!.memoryExcluded).toBe(true);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("create accepts memoryExcluded — the toggle exists before the first message", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

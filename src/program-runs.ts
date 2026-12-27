@@ -190,7 +190,9 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		 WHERE id = ?`,
 	);
 	const prepareLinkConversation = () =>
-		db.query("UPDATE conversations SET program_run_id = ?1 WHERE id = ?2");
+		db.query(`UPDATE conversations SET program_run_id = ?1, program_home = (
+				SELECT p.target FROM program_runs r JOIN programs p ON p.id = r.program_id WHERE r.id = ?1
+			) WHERE id = ?2`);
 	const prepareLinkRun = () =>
 		db.query("UPDATE program_runs SET conversation_id = ?1 WHERE id = ?2");
 	let linkConversationRow: ReturnType<typeof prepareLinkConversation> | null = null;

@@ -210,6 +210,7 @@ export interface ConversationStore extends ConversationReads {
 		createdAt: string,
 	): Conversation;
 	setMeta(id: string, patch: ConversationMetaPatch): void;
+	programRunChats(home: string): string[];
 	fixedWorkdir(id: string): string | null;
 	bumpEpoch(id: string, previousEpoch?: number): number;
 	// Stop is a quiet no-op when the conversation row has already been deleted.
@@ -302,6 +303,7 @@ export function openStore(dbPath: string): ConversationStore {
 
 	const {
 		applyPatch,
+		programRunChats,
 		readSettings,
 		initializeSettings,
 		bump,
@@ -490,6 +492,8 @@ export function openStore(dbPath: string): ConversationStore {
 		setMeta(id, patch) {
 			applyPatch(id, patch);
 		},
+
+		programRunChats,
 
 		fixedWorkdir: (id) => fixedWorkdir.get(id)?.fixed_workdir ?? null,
 
