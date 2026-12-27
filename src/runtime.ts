@@ -231,6 +231,7 @@ export class Runtime {
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
+	private readonly stopListeners: Array<(convId: string) => void> = [];
 	private loopWatchdog: { decide: System1Client["decide"]; every: number } | null = null;
 	private turnCounter = 0;
 	private lastTurns = new Map<string, PriorTurnContext>();
@@ -243,6 +244,20 @@ export class Runtime {
 	mount(mount: RuntimeMount): void {
 		if (this.mounted !== null) throw new Error("runtime mounted twice — boot-order bug");
 		this.mounted = mount;
+	}
+
+	onStop(listener: (convId: string) => void): void {
+		this.stopListeners.push(listener);
+	}
+
+	private announceStop(convId: string): void {
+		for (const listener of this.stopListeners) {
+			try {
+				listener(convId);
+			} catch (err) {
+				log.error("stop listener failed", err, { conversation: convId });
+			}
+		}
 	}
 
 	private getMount(): RuntimeMount {
@@ -648,7 +663,10 @@ export class Runtime {
 				`cannot cancel conversation ${convId}: committed epoch ${epoch} no longer matches`,
 			);
 		}
-		if (!this.closed) this.noteStopped(convId);
+		if (!this.closed) {
+			this.noteStopped(convId);
+			this.announceStop(convId);
+		}
 		const dropped = this.lanes.dropAll(convId);
 		const notSent = dropped.turns
 			.filter((turn) => turn.pending !== undefined)
