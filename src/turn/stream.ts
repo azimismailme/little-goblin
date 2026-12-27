@@ -20,8 +20,7 @@ import {
 	serializeSdkToolDefs,
 	toToolSet,
 } from "./ai-sdk-tools.ts";
-import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
-import { limitModelSilence } from "../agent/model-silence.ts";
+import { filterErrorStream, limitModelSilence, streamSurfaceErrors } from "../agent/filter-stream.ts";
 import {
 	isContentFilter,
 	isContextOverflow,

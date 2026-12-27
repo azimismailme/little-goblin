@@ -1,6 +1,3 @@
-import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { wrapLanguageModel } from "ai";
-import type { LanguageModel } from "ai";
 import { log } from "../log.ts";
 import { after } from "../timing.ts";
 
@@ -50,68 +47,6 @@ export function openSilenceLimit(limitMs = MODEL_SILENCE_MS): SilenceLimit {
 			}
 		},
 	};
-}
-
-export function limitModelSilence(
-	model: LanguageModel,
-	conversation: string,
-	limitMs?: number,
-): LanguageModel {
-	if (typeof model === "string") return model;
-	const silence = openSilenceLimit(limitMs);
-	return wrapLanguageModel({
-		model,
-		middleware: {
-			wrapStream: async ({ model: inner, params }) => {
-				const stop = new AbortController();
-				const wait = async <T>(pending: PromiseLike<T>): Promise<T> => {
-					try {
-						return await silence.wait(pending);
-					} catch (error) {
-						if (error instanceof SilentModelError) {
-							log.warn("model went silent — stopping the call", error, {
-								conversation,
-								model: `${inner.provider}/${inner.modelId}`,
-							});
-							stop.abort(error);
-						}
-						throw error;
-					}
-				};
-				const result = await wait(
-					inner.doStream({
-						...params,
-						includeRawChunks: true,
-						abortSignal:
-							params.abortSignal === undefined
-								? stop.signal
-								: AbortSignal.any([params.abortSignal, stop.signal]),
-					}),
-				);
-				const reader = result.stream.getReader();
-				return {
-					...result,
-					stream: new ReadableStream<LanguageModelV4StreamPart>({
-						async pull(controller) {
-							for (;;) {
-								const { done, value } = await wait(reader.read());
-								if (done) {
-									silence.heard();
-									controller.close();
-									return;
-								}
-								if (value.type !== "error" && value.type !== "stream-start") silence.heard();
-								if (value.type === "raw" && params.includeRawChunks !== true) continue;
-								controller.enqueue(value);
-								return;
-							}
-						},
-						cancel: (reason: unknown) => reader.cancel(reason),
-					}),
-				};
-			},
-		},
-	});
 }
 
 export async function* limitEventSilence<T>(

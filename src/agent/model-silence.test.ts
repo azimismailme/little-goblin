@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { tmpDir } from "../testkit.ts";
 import { codexModel } from "./codex/model.ts";
-import { limitModelSilence, SilentModelError } from "./model-silence.ts";
+import { limitModelSilence } from "./filter-stream.ts";
+import { SilentModelError } from "./model-silence.ts";
 
 const chat = {
 	event: 'data: {"id":"g","object":"chat.completion.chunk","created":1,"model":"m","choices":[]}\n\n',
