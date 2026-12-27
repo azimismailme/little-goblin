@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { waitForIdle } from "../../scripts/release.ts";
 import { hookTokenHash } from "../program-hook.ts";
 import type { Config, MemoryConfig } from "../config-schema.ts";
 import { loadConfig } from "../config.ts";
@@ -1384,6 +1385,7 @@ describe("thread forget tails", () => {
 			deleteByDocument: () => 1,
 		} as unknown as MemoryContexts;
 		const queue = {
+			conversationDocuments: () => [],
 			documentDestinations: () => [],
 			markDocumentDeleting: () => 0,
 			confirmDeleted: () => 1,
@@ -1626,6 +1628,31 @@ describe("app deep links (Notes)", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test("another site cannot frame the app, and the Telegram door stays frameable", async () => {
+		const dir = tmpDir("goblin-appdist-");
+		try {
+			writeFileSync(join(dir, "index.html"), "<html><body>SENTINEL SHELL</body></html>\n");
+			const { http, get } = setup(undefined, undefined, undefined, dir);
+			try {
+				for (const path of ["/app", "/app/", "/app/index.html", "/app/settings", "/app/c/spun-1_valid"]) {
+					const res = await get(path);
+					expect(res.status, path).toBe(200);
+					expect(res.headers.get("content-security-policy"), path).toBe("frame-ancestors 'self'");
+				}
+				for (const path of ["/t", "/t/", "/t/settings", "/t/memory"]) {
+					const res = await get(path);
+					expect(res.status, path).toBe(200);
+					expect(res.headers.get("content-security-policy"), path).toBeNull();
+					expect(res.headers.get("x-frame-options"), path).toBeNull();
+				}
+			} finally {
+				http.stop();
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });
 
 test("settings saves freeze untouched legacy app settings before updating defaults", async () => {
@@ -1859,6 +1886,49 @@ describe("runtime busy endpoint", () => {
 			expect(await res.json()).toEqual({ busy: ["conv-1", "conv-2"] });
 			const post = await fetch(url, { method: "POST" });
 			expect(post.status).toBe(405);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a request that came through a proxy is refused, with or without its original host", async () => {
+		useHome("goblin-http-");
+		let busy = ["conv-1"];
+		const http = startHttp({
+			configRef: { current: { ...baseConfig } },
+			botToken: TOKEN,
+			onConfigWritten: () => {},
+			busyConversations: () => busy,
+		});
+		try {
+			const url = `http://127.0.0.1:${http.port}/api/runtime/busy`;
+			const proxied: Record<string, string>[] = [
+				{ host: "goblin.example.ts.net", "x-forwarded-for": "100.64.0.9", "x-forwarded-host": "goblin.example.ts.net", "x-forwarded-proto": "https" },
+				{ host: "goblin.example.ts.net" },
+				{ "x-forwarded-for": "100.64.0.9" },
+				{ "x-forwarded-host": "goblin.example.ts.net" },
+				{ "x-forwarded-proto": "https" },
+				{ "x-real-ip": "100.64.0.9" },
+				{ forwarded: "for=100.64.0.9" },
+				{ via: "1.1 proxy" },
+				{ "tailscale-user-login": "someone@example.com" },
+			];
+			for (const headers of proxied) {
+				const res = await fetch(url, { headers });
+				expect(res.status, JSON.stringify(headers)).toBe(403);
+				expect(await res.text()).not.toContain("conv-1");
+			}
+			const waitedOn: string[][] = [];
+			const outcome = await waitForIdle({
+				port: http.port,
+				sleepMs: 1,
+				onWaiting: (ids) => {
+					waitedOn.push(ids);
+					busy = [];
+				},
+			});
+			expect(outcome).toBe("idle");
+			expect(waitedOn).toEqual([["conv-1"]]);
 		} finally {
 			http.stop();
 		}

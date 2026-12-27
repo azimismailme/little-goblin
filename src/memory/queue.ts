@@ -6,6 +6,7 @@ import type {
 	HindsightClient} from "./hindsight.ts";
 import { HindsightError, memoryDocumentSchema, targetHashSchema } from './hindsight.ts';
 import type { MemoryDocument } from './hindsight.ts';
+import { conversationOfDocId } from "./saves.ts";
 import { screenMemoryText } from "./screen.ts";
 import { isObject } from "../narrow.ts";
 
@@ -62,6 +63,8 @@ const rowSchema = z.object({
 	next_attempt: z.number().int().nonnegative(),
 	error: z.string().nullable(),
 });
+const unsettledState = z.enum(["pending", "submitted", "blocked"]);
+type UnsettledState = z.infer<typeof unsettledState>;
 export type MemoryQueueItem = Omit<z.infer<typeof rowSchema>, "payload"> & {
 	document: MemoryDocument;
 };
@@ -288,9 +291,8 @@ export class MemoryQueue {
 
 	documentDestinations(documentId: string): {
 		target: string;
-		inflight: { operationId: string; state: "pending" | "submitted" }[];
+		inflight: { operationId: string; state: UnsettledState }[];
 	}[] {
-		const state = z.enum(["pending", "submitted"]);
 		const rows = this.db
 			.query<{ target: string; operation_id: string; state: string }, [string]>(
 				`SELECT target, operation_id, state FROM memory_outbox WHERE document_id = ? ORDER BY rowid`,
@@ -298,7 +300,7 @@ export class MemoryQueue {
 			.all(documentId);
 		const byTarget = new Map<
 			string,
-			{ target: string; inflight: { operationId: string; state: "pending" | "submitted" }[] }
+			{ target: string; inflight: { operationId: string; state: UnsettledState }[] }
 		>();
 		for (const row of rows) {
 			const target = targetSchema.parse(row.target);
@@ -307,14 +309,24 @@ export class MemoryQueue {
 				entry = { target, inflight: [] };
 				byTarget.set(target, entry);
 			}
-			if (row.state === "pending" || row.state === "submitted") {
-				entry.inflight.push({
-					operationId: z.uuid().parse(row.operation_id),
-					state: state.parse(row.state),
-				});
-			}
+			const state = unsettledState.safeParse(row.state);
+			if (!state.success) continue;
+			const operationId = z.uuid().safeParse(row.operation_id);
+			if (operationId.success) entry.inflight.push({ operationId: operationId.data, state: state.data });
+			else if (state.data !== "blocked") throw operationId.error;
 		}
 		return [...byTarget.values()];
+	}
+
+	conversationDocuments(conversationId: string): { id: string; state: MemoryQueueItem["state"] }[] {
+		const prefix = `exchange/${conversationId}/`;
+		return this.db
+			.query<{ id: string; state: string }, [string, string]>(
+				"SELECT document_id AS id, state FROM memory_outbox WHERE substr(document_id, 1, length(?)) = ? ORDER BY rowid",
+			)
+			.all(prefix, prefix)
+			.filter((row) => conversationOfDocId(row.id) === conversationId)
+			.map((row) => ({ id: row.id, state: rowSchema.shape.state.parse(row.state) }));
 	}
 
 	markDocumentDeleting(documentId: string): number {
