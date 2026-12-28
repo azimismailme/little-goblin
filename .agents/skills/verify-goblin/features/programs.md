@@ -3,12 +3,12 @@
 ## Sub-features
 
 Approve a proposed program, see it on **Programs** and on the panel's
-**Scheduled** tab, edit it, disable it, delete it. Mail filters are in
+**Activity** tab's scheduled rows, edit it, disable it, delete it. Mail filters are in
 [mail.md](mail.md).
 
 ## How to get to it (user POV)
 
-Goblin panel → **Scheduled** → **All programs**. Direct: `${URL}programs`.
+Goblin panel → **Activity** tab → **All programs**. Direct: `${URL}programs`.
 
 ## Driving it with agent-browser
 
@@ -21,7 +21,7 @@ In a new side chat send:
 The chat shows a card with **Approve** and **Reject**, and the same card is on
 **Programs**. Press **Approve**. The row reads **enabled** with a next run.
 Open it: **Edit** with a bad cron and **Save changes** shows "invalid cron" and
-keeps the old one. **Disable** makes the **Scheduled** tab read **paused**.
+keeps the old one. **Disable** makes the panel's scheduled row read **paused**.
 **Delete** asks first.
 
 ## Gotchas
