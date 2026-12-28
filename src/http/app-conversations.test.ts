@@ -3302,6 +3302,30 @@ describe("app conversation branch", () => {
 		}
 	});
 
+	test("a branch of an acp subagent starts on the default model", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createConv(call, { id: "chat-01", initialModelSettings: { model: "zai/m2", thinking: "high" } });
+			await createAndChat(call, "first");
+			configRef.current.providers["zai2"] = configRef.current.providers["zai"]!;
+			configRef.current.model = "zai2/m";
+			configRef.current.providers["zai"] = { kind: "acp", agent: "devin", command: "devin" };
+			const source = await history(call, "chat-01");
+			const res = await postJson(call, "/api/app/conversations/chat-01/branch", {
+				messageId: source.messages[1]!.id,
+			});
+			expect(res.status).toBe(201);
+			const { id } = (await res.json()) as { id: string };
+			expect(store.readAppSettings(id, configRef.current)).toEqual({
+				model: "zai2/m",
+				thinking: configRef.current.thinking,
+			});
+			expect((await history(call, id.replace(/^app\//, ""))).messages).toHaveLength(2);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a branch copies the causal prefix into a new chat and leaves the source untouched", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

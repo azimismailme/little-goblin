@@ -167,21 +167,26 @@ providers: {
 `command` is the binary name or path. Goblin passes the credentials path to
 the sandbox and never opens the file. An agent type with an ACP model must
 list its `tools`; spawn refuses it before a child exists.
+Every later turn checks again: the type file must still list each tool the
+child holds, so a child that inherited its tools cannot run on Devin after
+its provider changes.
 
 **Child-only.** An ACP model ref is refused for a normal chat, a public
 child, and every other model slot (`model`, `titleModel`, favorites, picker
 models, reviewer and vision models). Only an agent type file names it. The
 child runs turn by turn: each turn starts one fresh ACP session with the
 system prompt and the transcript. Steers wait for the child's next turn.
-Compaction summarizes on the same ACP model with no tools.
+Compaction summarizes on the same ACP model with no tools, for a private
+child only. A branch from an ACP child is a normal chat, so it starts on the
+default model.
 
 **Four layers keep its tools to what Goblin lends:**
 
 1. **Child-only.** Main chats and public children cannot select an ACP
    model. A public child never starts Devin.
 2. **Sandbox.** `bwrap` gives Devin an empty home and `/work`, read-only
-   system directories, and only the Devin version directory and its
-   credentials file from the operator's home. A per-run mode-600 settings
+   system directories, and only the Devin program file and its credentials file
+   from the operator's home, never a folder. A per-run mode-600 settings
    file denies Devin's built-in `read`, `Read(**)`, `webfetch`, `web_search`
    and `Fetch(*)`. This stops Devin from reading local files or fetching URLs
    with its own tools. Network stays on for Devin's API.

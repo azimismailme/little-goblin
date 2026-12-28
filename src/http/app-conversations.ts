@@ -1097,12 +1097,15 @@ export async function handleConversationsRoute(
 			return Response.json({ error: "no such message" }, { status: 404, headers: NO_STORE });
 		}
 		const title = conv.title === null ? null : `${headOf(conv.title, 200 - BRANCH_MARK.length)}${BRANCH_MARK}`;
+		const cfg = deps.configRef.current;
+		const stored = store.readAppSettings(convId.id, cfg);
+		const subagentOnly = cfg.providers[splitModelRef(stored.model).provider]?.kind === "acp";
 		const forked = store.forkToApp(
 			convId.id,
 			randomUUID(),
 			paths.workspace(),
 			title,
-			store.readAppSettings(convId.id, deps.configRef.current),
+			subagentOnly ? { model: cfg.model, thinking: cfg.thinking } : stored,
 			{
 				throughSeq: target.seq,
 				titleImplicit: false,

@@ -61,6 +61,24 @@ export function providerReadiness(
 	}
 	const results: HealthResult[] = [];
 	for (const [name, p] of Object.entries(config.providers)) {
+		if (p.kind === "acp") {
+			const configured = p.credentials ?? "~/.local/share/devin/credentials.toml";
+			const present = existsSync(
+				configured.startsWith("~/") ? join(homedir(), configured.slice(2)) : configured,
+			);
+			results.push(
+				result(
+					`provider.${name}`,
+					scope,
+					present ? "pass" : "warn",
+					present
+						? "Devin credentials file present — for agent types only"
+						: `no Devin credentials file (${configured}) — agent types on this provider can't run`,
+					start,
+				),
+			);
+			continue;
+		}
 		const refs = byProvider.get(name) ?? [];
 		if (refs.length === 0) {
 			results.push(
@@ -83,14 +101,6 @@ export function providerReadiness(
 			if (!existsSync(auth.path)) {
 				failures.push(`no codex auth file (${auth.source})`);
 			}
-		} else if (p.kind === "acp") {
-			const configured = p.credentials ?? "~/.local/share/devin/credentials.toml";
-			const credentials = configured.startsWith("~/")
-				? join(homedir(), configured.slice(2))
-				: configured;
-			if (!existsSync(credentials)) {
-				failures.push(`no Devin credentials file (${credentials})`);
-			}
 		} else if (!authNames.has(p.auth)) {
 			failures.push(`auth record "${p.auth}" missing`);
 		}
@@ -103,8 +113,6 @@ export function providerReadiness(
 		} else if (p.kind === "openrouter") {
 			const routes = readOpenRouterCache();
 			catalog = routes === null ? null : new Set(routes.keys());
-		} else if (p.kind === "acp") {
-			catalog = null;
 		} else {
 			const options = modelOptionsCached(
 				name,

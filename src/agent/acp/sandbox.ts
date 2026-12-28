@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 
 import {
 	accessSync,
@@ -12,6 +12,8 @@ import { tempDir } from "../../dispose.ts";
 
 export const ACP_SETTINGS_JSON =
 	'{"permissions":{"deny":["webfetch","web_search","Fetch(*)","read","Read(**)"]}}';
+
+const SANDBOX_BINARY = "/opt/devin/bin/devin";
 
 export interface AcpSandbox {
 	argv: string[];
@@ -50,16 +52,6 @@ export async function prepareAcpSandbox(input: {
 		throw new Error(`acp sandbox: Devin binary is missing (${input.command})`);
 	}
 	const realBinary = realpathSync(command);
-	const binDir = dirname(realBinary);
-	if (basename(binDir) !== "bin") {
-		throw new Error(
-			`acp sandbox: Devin binary ${realBinary} is not inside a version bin/ directory`,
-		);
-	}
-	const versionDir = dirname(binDir);
-	if (!existsSync(versionDir)) {
-		throw new Error(`acp sandbox: Devin version directory is missing (${versionDir})`);
-	}
 	const credentials = expandHome(
 		input.credentials ?? join(home, ".local/share/devin/credentials.toml"),
 		home,
@@ -71,7 +63,6 @@ export async function prepareAcpSandbox(input: {
 	const settingsDir = setup.use(await tempDir("goblin-acp-")).path;
 	const settingsPath = join(settingsDir, "config.json");
 	writeFileSync(settingsPath, ACP_SETTINGS_JSON, { mode: 0o600 });
-	const relativeBinary = realBinary.slice(versionDir.length + 1);
 	const argv = [
 		bwrap,
 		"--unshare-all",
@@ -125,8 +116,8 @@ export async function prepareAcpSandbox(input: {
 		"--dir",
 		"/work",
 		"--ro-bind",
-		versionDir,
-		"/opt/devin",
+		realBinary,
+		SANDBOX_BINARY,
 		"--ro-bind",
 		credentials,
 		"/home/box/.local/share/devin/credentials.toml",
@@ -144,7 +135,7 @@ export async function prepareAcpSandbox(input: {
 		"C.UTF-8",
 		"--chdir",
 		"/work",
-		`/opt/devin/${relativeBinary}`,
+		SANDBOX_BINARY,
 		"acp",
 	];
 	const owned = setup.move();

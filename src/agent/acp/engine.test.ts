@@ -403,9 +403,26 @@ describe("acp engine through runtime", () => {
 				steps: [{ type: "list-tools" }, { type: "text", text: "summary text" }],
 			});
 			r.setFake(fake);
-			const compaction = r.builder.compaction!;
-			const summary = await compaction.summarize(
+			const child = r.store.resolveAgentChild(
 				r.parent,
+				"acp-worker",
+				"do the work",
+				{ model: "devin/swe-2-1-medium", thinking: "medium" },
+				new Date().toISOString(),
+			);
+			const compaction = r.builder.compaction!;
+			await expect(
+				compaction.summarize(
+					r.parent,
+					"summarize system",
+					"summarize prompt",
+					new AbortController().signal,
+					"devin/swe-2-1-medium",
+				),
+			).rejects.toThrow(/only allowed for a private subagent child/);
+			expect(fake.wire()).toEqual([]);
+			const summary = await compaction.summarize(
+				child,
 				"summarize system",
 				"summarize prompt",
 				new AbortController().signal,
@@ -417,8 +434,35 @@ describe("acp engine through runtime", () => {
 				.find((e) => e.type === "mcp" && e.mcpMethod === "tools/list");
 			expect(list?.status).toBe(200);
 			expect(list?.names).toEqual([]);
-			expect(await compaction.prefixStep!(r.parent, "devin/swe-2-1-medium")).toBeNull();
-			expect(compaction.flush!(r.parent, "devin/swe-2-1-medium", () => {})).toBeNull();
+			expect(await compaction.prefixStep!(child, "devin/swe-2-1-medium")).toBeNull();
+			expect(compaction.flush!(child, "devin/swe-2-1-medium", () => {})).toBeNull();
+		} finally {
+			await r.close();
+		}
+	});
+
+	test("a child whose type stops listing its tools cannot take another turn on acp", async () => {
+		const r = rig();
+		try {
+			const child = r.store.resolveAgentChild(
+				r.parent,
+				"acp-worker",
+				"do the work",
+				{ model: "devin/swe-2-1-medium", thinking: "medium" },
+				new Date().toISOString(),
+			);
+			const tool = defineTool({ description: "t", input: z.object({}), execute: () => "x" });
+			expect((await r.builder.buildStep(child, { echo: tool })).engine).toBe("acp");
+			await expect(r.builder.buildStep(child, { echo: tool, bash: tool })).rejects.toThrow(
+				/does not list bash/,
+			);
+			writeFileSync(
+				join(paths.agentTypes(), "acp-worker.md"),
+				"---\ndescription: test acp worker\n---\nYou are a test ACP worker.",
+			);
+			await expect(r.builder.buildStep(child, { echo: tool })).rejects.toThrow(
+				/does not list its tools/,
+			);
 		} finally {
 			await r.close();
 		}

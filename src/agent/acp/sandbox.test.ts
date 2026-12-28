@@ -40,7 +40,7 @@ function flagValues(argv: string[], flag: string): string[][] {
 }
 
 describe("acp sandbox", () => {
-	test("binds only the devin version dir and credentials from home, with net and clean env", async () => {
+	test("binds only the devin program and credentials from home, with net and clean env", async () => {
 		const home = tmpDir("goblin-acp-home-");
 		const f = fixture(home);
 		const sandbox = await prepareAcpSandbox({
@@ -58,7 +58,7 @@ describe("acp sandbox", () => {
 			const binds = flagValues(argv, "--ro-bind");
 			const homeBinds = binds.filter(([source]) => (source ?? "").startsWith(home));
 			expect(homeBinds).toEqual([
-				[realpathSync(f.versionDir), "/opt/devin"],
+				[realpathSync(f.binary), "/opt/devin/bin/devin"],
 				[f.credentials, "/home/box/.local/share/devin/credentials.toml"],
 			]);
 			const settingsBinds = binds.filter(
@@ -81,6 +81,24 @@ describe("acp sandbox", () => {
 			await sandbox.cleanup();
 		}
 		expect(existsSync(sandbox.settingsDir)).toBe(false);
+	});
+
+	test("a program directly in ~/bin or ~/.local/bin never exposes the folder around it", async () => {
+		const home = tmpDir("goblin-acp-home-");
+		const f = fixture(home);
+		for (const dir of ["bin", ".local/bin"]) {
+			mkdirSync(join(home, dir), { recursive: true });
+			const binary = join(home, dir, "devin");
+			writeFileSync(binary, "#!/bin/sh\nexit 0\n");
+			chmodSync(binary, 0o755);
+			await using stack = new AsyncDisposableStack();
+			const sandbox = await prepareAcpSandbox({ command: binary, home, bwrap: process.execPath });
+			stack.defer(() => sandbox.cleanup());
+			const fromHome = flagValues(sandbox.argv, "--ro-bind")
+				.map(([source]) => source ?? "")
+				.filter((source) => source.startsWith(realpathSync(home)) || source.startsWith(home));
+			expect(fromHome).toEqual([realpathSync(binary), f.credentials]);
+		}
 	});
 
 	test("missing bwrap, binary or credentials fail with a named error before any spawn", async () => {
@@ -125,18 +143,6 @@ describe("acp sandbox", () => {
 				bwrap: process.execPath,
 			}),
 		).rejects.toThrow(/credentials file is missing.*credentials\.toml/);
-		const wrongDir = join(home, "plain");
-		mkdirSync(wrongDir, { recursive: true });
-		const wrongBinary = join(wrongDir, "devin");
-		writeFileSync(wrongBinary, "#!/bin/sh\nexit 0\n");
-		chmodSync(wrongBinary, 0o755);
-		await expect(
-			prepareAcpSandbox({
-				command: wrongBinary,
-				home,
-				bwrap: process.execPath,
-			}),
-		).rejects.toThrow(/not inside a version bin\/ directory/);
 	});
 
 	test("real bwrap cannot read a file outside the sandbox", async () => {

@@ -11,7 +11,7 @@ import type { CacheObservation } from "../cache-observation.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { conversationWorkdir } from "../conversation-workdir.ts";
-import { agentChildSystemPrompt, agentTypeUncapped, publicChildSystemPrompt } from "../agent-types.ts";
+import { agentChildSystemPrompt, agentTypeUncapped, loadAgentTypes, publicChildSystemPrompt } from "../agent-types.ts";
 import { paths } from "../home-layout.ts";
 import type { NoteStore } from "../notes.ts";
 import { codexContextWindow } from "./codex/models.ts";
@@ -19,6 +19,7 @@ import { contextLimit, contextLimitDetailed, inputModalities } from "./models-de
 import { modelCallMaxRetries } from "./onemin.ts";
 import { systemPromptFor } from "./prompt.ts";
 import type { SourceStore } from "../sources.ts";
+import type { Tools } from "../tool.ts";
 import { fenceTools } from "../turn/tool-fence.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
 import { thinkingOptions } from "./thinking.ts";
@@ -143,6 +144,31 @@ export function makeStepBuilder(
 			...(maxRetries !== undefined ? { maxRetries } : {}),
 		};
 	};
+	const assertAcpChild = (conv: Conversation, modelRef: string): void => {
+		if (
+			conv.agentType === null ||
+			conv.parentId === null ||
+			sources.accessOf(conv.id).kind === "public"
+		) {
+			throw new Error(
+				`conversation ${conv.id} uses acp model ${modelRef}, which is only allowed for a private subagent child`,
+			);
+		}
+	};
+	const assertAcpToolsListed = (conv: Conversation, modelRef: string, tools: Tools): void => {
+		const listed = loadAgentTypes(paths.agentTypes()).get(conv.agentType ?? "")?.tools;
+		if (listed === undefined) {
+			throw new Error(
+				`conversation ${conv.id} uses acp model ${modelRef}, but agent type "${conv.agentType}" does not list its tools`,
+			);
+		}
+		const unlisted = Object.keys(tools).filter((name) => !listed.includes(name));
+		if (unlisted.length > 0) {
+			throw new Error(
+				`conversation ${conv.id} uses acp model ${modelRef}, but agent type "${conv.agentType}" does not list ${unlisted.join(", ")}`,
+			);
+		}
+	};
 	const summarizeOn = async (
 		conv: Conversation,
 		modelRef: string,
@@ -171,6 +197,7 @@ export function makeStepBuilder(
 			});
 		}
 		if (p?.kind === "acp") {
+			assertAcpChild(conv, modelRef);
 			if (deps.acpEngine === undefined) {
 				throw new Error(
 					`compaction for ${conv.id} uses acp model ${modelRef} but no acp engine is bound`,
@@ -264,11 +291,8 @@ export function makeStepBuilder(
 				prompt: prompt.sources.join("+"),
 			});
 			if (p?.kind === "acp") {
-				if (conv.agentType === null || conv.parentId === null || isPublic) {
-					throw new Error(
-						`conversation ${conv.id} uses acp model ${modelRef}, which is only allowed for a private subagent child`,
-					);
-				}
+				assertAcpChild(conv, modelRef);
+				assertAcpToolsListed(conv, modelRef, tools);
 				if (deps.acpEngine === undefined) {
 					throw new Error(
 						`conversation ${conv.id} uses acp model ${modelRef} but no acp engine is bound`,
