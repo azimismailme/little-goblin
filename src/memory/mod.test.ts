@@ -1353,7 +1353,8 @@ describe("worker timer", () => {
 				content: "one",
 			});
 			const w = startMemoryWorker(queue, client, { intervalMs: 10 });
-			await clock.until(() => submitted.includes(op1), "the first row reaches the service", 10);
+			await clock.advance(10);
+			await clock.until(() => submitted.includes(op1), "the first row reaches the service");
 			gate.resolve();
 			await clock.until(() => queue.get(op1)?.state !== "pending", "the first row settles");
 			const out = await w.withWorkerPaused(async () => {
@@ -1371,7 +1372,8 @@ describe("worker timer", () => {
 				return { state: row2.state, op2 };
 			});
 			expect(out.state).toBe("pending");
-			await clock.until(() => queue.get(out.op2)?.state === "submitted", "the second row is sent after the pause", 10);
+			await clock.advance(10);
+			await clock.until(() => queue.get(out.op2)?.state === "submitted", "the second row is sent after the pause");
 			expect(submitted).toContain(out.op2);
 			await w.stop();
 		} finally {
