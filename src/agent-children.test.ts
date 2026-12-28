@@ -197,6 +197,7 @@ function createRig(opts: {
 		bell: () => quiet,
 		maxRunning: () => opts.maxRunning ?? 3,
 		now: () => new Date("2026-11-16T00:00:00.000Z"),
+		providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
 		...(opts.desktops !== undefined ? { desktops: () => opts.desktops ?? null } : {}),
 		...(opts.beforeLeaseRelease !== undefined ? { beforeLeaseRelease: opts.beforeLeaseRelease } : {}),
 	});
@@ -240,6 +241,24 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.store.get(long.child.conversationId)?.title).toBe(`${"x".repeat(59)}…`);
 		expect(r.store.get(long.child.conversationId)?.title?.length).toBe(60);
 	});
+	test("spawn refuses an acp type with no tools list before recording a child", async () => {
+		const r = rig();
+		try {
+			const type = { ...GENERAL_AGENT_TYPE, name: "acp-worker", model: "devin/swe-2-1-medium" };
+			await expect(
+				r.engine.spawn({ parent: r.parent, type, task: "look", tools: ["read_file"] }),
+			).rejects.toThrow(
+				'agent type "acp-worker" uses a subagent-only provider and must list its tools',
+			);
+			expect(
+				r.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM agent_children").get(),
+			).toEqual({ n: 0 });
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("spawn runs the child, settles done, wakes the parent with the fenced result", async () => {
 		const r = rig();
 		r.queue.push(reply("CHILD RESULT"));
@@ -429,6 +448,7 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			bell: () => quiet,
 			maxRunning: () => 3,
 			now: () => new Date("2026-11-16T00:00:00.000Z"),
+			providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
 		});
 		const texts = (id: string) =>
 			store
@@ -520,6 +540,7 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			bell: () => quiet,
 			maxRunning: () => 1,
 			now: () => new Date("2026-11-16T00:00:00.000Z"),
+			providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
 		});
 		after.recoverAtBoot();
 		expect(after.get(cut.child.conversationId)!.status).toBe("failed");
@@ -919,6 +940,7 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			bell: () => quietSink,
 			maxRunning: () => 3,
 			now: () => new Date("2026-11-16T00:00:00.000Z"),
+			providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
 			desktops: () => fake.desktops,
 		});
 		after.recoverAtBoot();
@@ -1188,6 +1210,7 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			bell: () => quietSink,
 			maxRunning: () => 1,
 			now: () => new Date("2026-11-16T00:00:00.000Z"),
+			providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
 		});
 		after.recoverAtBoot();
 		const settlement = await after.awaitSettlement(child.conversationId);
@@ -1212,6 +1235,7 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			bell: () => quietSink,
 			maxRunning: () => 3,
 			now: () => new Date("2026-11-16T00:00:00.000Z"),
+			providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
 		});
 		after.recoverAtBoot();
 		expect(after.get(child.conversationId)!.status).toBe("failed");
@@ -1381,6 +1405,7 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			bell: () => quietSink,
 			maxRunning: () => 1,
 			now: () => new Date("2026-11-16T00:00:00.000Z"),
+			providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
 		});
 		after.recoverAtBoot();
 		expect(after.get(child.conversationId)!.status).toBe("failed");

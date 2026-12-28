@@ -144,6 +144,8 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 				});
 			}
 			const callId = toolUseId ?? `claude-${bridgeId}-${++callSeq}`;
+			// Reserve this call's queue slot before the first await so
+			// array order is dispatch order, not completion order.
 			const record: QueuedResult = { name, input, output: null, error: null, done: false };
 			results.push(record);
 			const settled = await settleToolCall({

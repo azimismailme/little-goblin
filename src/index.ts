@@ -615,6 +615,7 @@ async function boot() {
 		now: wallClock,
 		desktops: () => desktops,
 		beforeLeaseRelease: async (child, desktop) => await signinGuards.endTask?.(child, desktop),
+		providerKind: (provider) => configRef.current.providers[provider]?.kind,
 	});
 
 	// The delegation lifecycle wakes through the shared wakeDeps — its

@@ -18,7 +18,9 @@ export type FakeAcpStep =
 			name: string;
 			arguments?: unknown;
 			options?: Array<{ optionId: string; kind: string }>;
+			skipPermission?: boolean;
 	  }
+	| { type: "mode"; mode: string; via?: "current_mode_update" | "config_option_update" }
 	| { type: "list-tools" }
 	| { type: "hold" };
 
@@ -218,18 +220,20 @@ function runChild(script: ChildScript): void {
 				continue;
 			}
 			if (step.type === "tool") {
-				const rule = `mcp__goblin__${step.name}`;
-				const options = permissionOptions(step.options);
-				const selectedKind = await askPermission(
-					{
-						toolCallId: `fake-tool-${i}`,
-						title: `call ${step.name}`,
-						_meta: { "cognition.ai/permissionRule": rule },
-					},
-					options,
-					{ rule, omitMeta: false },
-				);
-				if (selectedKind !== "allow_once") continue;
+				if (step.skipPermission !== true) {
+					const rule = `mcp__goblin__${step.name}`;
+					const options = permissionOptions(step.options);
+					const selectedKind = await askPermission(
+						{
+							toolCallId: `fake-tool-${i}`,
+							title: `call ${step.name}`,
+							_meta: { "cognition.ai/permissionRule": rule },
+						},
+						options,
+						{ rule, omitMeta: false },
+					);
+					if (selectedKind !== "allow_once") continue;
+				}
 				try {
 					const res = await mcpPost("tools/call", {
 						name: step.name,
@@ -250,6 +254,28 @@ function runChild(script: ChildScript): void {
 						error: err instanceof Error ? err.message : String(err),
 					});
 				}
+				continue;
+			}
+			if (step.type === "mode") {
+				const via = step.via ?? "current_mode_update";
+				send({
+					method: "session/update",
+					params: {
+						sessionId,
+						update:
+							via === "config_option_update"
+								? {
+										sessionUpdate: "config_option_update",
+										configOptions: [{ id: "mode", currentValue: step.mode }],
+									}
+								: {
+										sessionUpdate: "current_mode_update",
+										currentModeId: step.mode,
+									},
+					},
+				});
+				log({ type: "mode", mode: step.mode, via });
+				await new Promise<void>((resolve) => setTimeout(resolve, 25));
 				continue;
 			}
 			if (step.type === "list-tools") {
@@ -291,8 +317,14 @@ function runChild(script: ChildScript): void {
 			log({ type: "exit", exitCode: script.exitCode ?? 7 });
 			process.exit(script.exitCode ?? 7);
 		}
-		const params = msg.params as { sessionId?: string } | undefined;
+		const params = msg.params as
+			| { sessionId?: string; prompt?: Array<{ type?: string; text?: string }> }
+			| undefined;
 		activeSessionId = params?.sessionId ?? sessionId;
+		const promptText = (params?.prompt ?? [])
+			.map((part) => (typeof part?.text === "string" ? part.text : ""))
+			.join("");
+		log({ type: "prompt", sessionId: activeSessionId, text: promptText });
 		try {
 			await runPromptSteps();
 		} catch (err) {

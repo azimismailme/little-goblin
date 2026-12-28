@@ -155,6 +155,8 @@ export async function connectAcp(
 	let stderrTail = "";
 	let exitCode: number | null = null;
 	let token = "";
+	let leftAskError: Error | null = null;
+	const connectionController = new AbortController();
 	const redact = (text: string): string =>
 		token === "" ? text : text.split(token).join("[redacted]");
 	const stopHandshakeTimer = (): void => {
@@ -179,7 +181,7 @@ export async function connectAcp(
 			});
 		const toolsServer = openLentTools({
 			tools: input.tools,
-			signal,
+			signal: AbortSignal.any([signal, connectionController.signal]),
 			convId: conversation,
 			onStart: input.onToolStart,
 			onSettled: input.onToolSettled,
@@ -340,6 +342,25 @@ export async function connectAcp(
 			respondError(id, -32601, "method not found");
 		};
 
+		const endForLeftAsk = (): void => {
+			if (leftAskError !== null || finished) return;
+			const error = new Error("acp left ask mode");
+			leftAskError = error;
+			connectionController.abort();
+			if (sessionId !== null && !cancelSent) {
+				cancelSent = true;
+				sendNotification("session/cancel", { sessionId });
+			}
+			if (abortTimer === null) {
+				abortTimer = after(2000, "acp left ask mode", () => {
+					failAll(error);
+					try {
+						proc.kill("SIGKILL");
+					} catch {}
+				});
+			}
+		};
+
 		const handleUpdate = (params: unknown): void => {
 			const outer = sessionUpdateParamsSchema.safeParse(params);
 			if (!outer.success) {
@@ -363,17 +384,28 @@ export async function connectAcp(
 			}
 			if (type === "current_mode_update") {
 				const parsed = currentModeUpdateSchema.safeParse(update);
-				if (parsed.success && requestedAsk && parsed.data.currentModeId === "ask") markAsk();
-				else if (!parsed.success) log.debug("acp update ignored", { conversation, type });
+				if (!parsed.success) {
+					log.debug("acp update ignored", { conversation, type });
+					return;
+				}
+				if (parsed.data.currentModeId === "ask") {
+					if (requestedAsk) markAsk();
+				} else if (askConfirmed) {
+					endForLeftAsk();
+				}
 				return;
 			}
 			if (type === "config_option_update") {
 				const parsed = configOptionUpdateSchema.safeParse(update);
-				if (parsed.success) {
-					const mode = parsed.data.configOptions.find((option) => option.id === "mode");
-					if (requestedAsk && mode?.currentValue === "ask") markAsk();
-				} else {
+				if (!parsed.success) {
 					log.debug("acp update ignored", { conversation, type });
+					return;
+				}
+				const mode = parsed.data.configOptions.find((option) => option.id === "mode");
+				if (mode?.currentValue === "ask") {
+					if (requestedAsk) markAsk();
+				} else if (askConfirmed && mode !== undefined) {
+					endForLeftAsk();
 				}
 				return;
 			}
@@ -458,9 +490,10 @@ export async function connectAcp(
 				if (drainStderr !== null) await drainStderr;
 				if (!finished) {
 					failAll(
-						new Error(
-							signal.aborted ? "acp aborted" : `devin acp exited with code ${code}`,
-						),
+						leftAskError ??
+							new Error(
+								signal.aborted ? "acp aborted" : `devin acp exited with code ${code}`,
+							),
 					);
 				}
 			} catch (err) {
@@ -548,6 +581,7 @@ export async function connectAcp(
 		if (!askConfirmed) await waitForAsk();
 		if (fatalError !== null) throw fatalError;
 		if (!askConfirmed) throw new Error("acp mode was not confirmed as ask");
+		if (leftAskError !== null) throw leftAskError;
 		stopHandshakeTimer();
 		input.onReady?.();
 		const prompt = await sendRequest(
@@ -555,17 +589,20 @@ export async function connectAcp(
 			{ sessionId, prompt: [{ type: "text", text: input.prompt }] },
 			promptResultSchema,
 		);
+		if (leftAskError !== null) throw leftAskError;
 		finished = true;
 		return mapPromptResult(prompt);
 	} catch (err) {
-		log.error("acp connection failed", err, {
+		const failure = leftAskError ?? err;
+		log.error("acp connection failed", failure, {
 			conversation,
 			exitCode,
 			stderr: redact(stderrTail),
 		});
-		throw err;
+		throw failure;
 	} finally {
 		finished = true;
+		connectionController.abort();
 		stopHandshakeTimer();
 		stopAbortTimer();
 		if (onAbort !== null) signal.removeEventListener("abort", onAbort);

@@ -83,6 +83,7 @@ function createFlowRig() {
 		bell: () => quiet,
 		maxRunning: () => 3,
 		now: () => new Date("2026-11-16T00:00:00.000Z"),
+		providerKind: () => undefined,
 	});
 	const t3 = {
 		startThread: () => Promise.reject(new Error("not used here")),

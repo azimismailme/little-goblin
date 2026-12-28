@@ -507,6 +507,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				// carries — the computer type's desktop tools plus
 				// ask_operator (agent.ts childToolAllowlist).
 				intrinsicTools: agentChildToolNames(desktops !== null),
+				providerKind: (provider) => configRef.current.providers[provider]?.kind,
 			}, scripting ? ["script"] : []);
 		}
 		// Guest mode: hard toolset exclusion after assembly.

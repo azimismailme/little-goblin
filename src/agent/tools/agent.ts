@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import type { AgentChild, AgentChildren, Settlement } from "../../agent-children.ts";
-import { COMPUTER_AGENT_TYPE, type AgentType } from "../../agent-types.ts";
+import { COMPUTER_AGENT_TYPE, subagentOnlyTypeNeedsTools, type AgentType } from "../../agent-types.ts";
 import type { Conversation } from "../../conversation-read.ts";
 import { defineTool, type Tool, type Tools } from "../../tool.ts";
 import { headOf } from "../../text-head.ts";
@@ -153,6 +153,7 @@ export interface AgentToolDeps {
 	 * carries (design/agents.md → Computer use) — admitted into the
 	 * allowlist when the type names them. */
 	intrinsicTools: readonly string[];
+	providerKind: (provider: string) => string | undefined;
 }
 
 function childSummary(child: AgentChild): Record<string, unknown> {
@@ -195,6 +196,10 @@ export const agentTool = (deps: AgentToolDeps) =>
 						return {
 							error: `unknown agent type "${name}" — known: ${[...deps.types.keys()].join(", ")}`,
 						};
+					}
+					const toolsRefusal = subagentOnlyTypeNeedsTools(type, deps.providerKind);
+					if (toolsRefusal !== null) {
+						return { error: toolsRefusal };
 					}
 					const tools = childToolAllowlist(
 						deps.parentTools,

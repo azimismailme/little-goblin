@@ -6742,6 +6742,7 @@ test("Codex tool-set changes append after the cached conversation input", async 
 					types: loadAgentTypes(typeDir),
 					conversation: target,
 					intrinsicTools: [],
+					providerKind: () => undefined,
 				},
 			),
 	});
@@ -7061,6 +7062,7 @@ test("resend routes keep turn-one tool declarations after settings, agent-type a
 				types: loadAgentTypes(typeDir),
 				conversation: target,
 				intrinsicTools: [],
+				providerKind: () => undefined,
 			},
 		),
 	}));
@@ -7357,6 +7359,7 @@ test("openai-compatible tool edits keep the head and resend the frozen list", as
 				types: loadAgentTypes(typeDir),
 				conversation: target,
 				intrinsicTools: [],
+				providerKind: () => undefined,
 			},
 		),
 	);

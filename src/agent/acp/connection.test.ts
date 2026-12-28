@@ -7,6 +7,7 @@ import { openLive, type MemberSettlement, type WireMember } from "../../turn/liv
 import { openStepRules } from "../../turn/step-rules.ts";
 import { TurnState } from "../../turn/state.ts";
 import { fakeAcp, type FakeAcpScript } from "../../testkit/fake-acp.ts";
+import { waitUntil } from "../../testkit.ts";
 import { createAcpEngine } from "./engine.ts";
 import type { AcpStep } from "./mod.ts";
 
@@ -224,4 +225,96 @@ describe("acp connection", () => {
 			expect(methods).not.toContain("session/prompt");
 		});
 	}
+
+	test.each(["current_mode_update", "config_option_update"] as const)(
+		"leaving ask mode via %s ends the run, cancels, kills Devin and refuses lent tools",
+		async (via) => {
+			let calls = 0;
+			const tools: Tools = {
+				echo: defineTool({
+					description: "echo",
+					input: z.object({ message: z.string() }),
+					execute: async ({ message }) => {
+						calls += 1;
+						return `echo:${message}`;
+					},
+				}),
+			};
+			const fake = await fakeAcp({
+				cancelBehavior: "ignore",
+				steps: [
+					{ type: "mode", mode: "normal", via },
+					{ type: "tool", name: "echo", arguments: { message: "after" }, skipPermission: true },
+					{ type: "text", text: "never" },
+				],
+			});
+			const run = fake.connect({
+				conversation: "c-acp",
+				command: "devin",
+				modelId: "swe-2-1-medium",
+				prompt: "hello",
+				tools,
+				signal: new AbortController().signal,
+			});
+			await expect(run).rejects.toThrow("acp left ask mode");
+			expect(calls).toBe(0);
+			const wire = fake.wire();
+			expect(wire.some((entry) => entry.type === "cancel")).toBe(true);
+			const pid = wire.find((entry) => entry.type === "started")?.pid;
+			expect(typeof pid).toBe("number");
+			await waitUntil(() => {
+				try {
+					process.kill(pid!, 0);
+					return false;
+				} catch {
+					return true;
+				}
+			}, "devin process killed");
+		},
+	);
+
+	test("Devin exiting while a lent tool is held aborts the tool's signal", async () => {
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let seen: AbortSignal | undefined;
+		const tools: Tools = {
+			hold: defineTool({
+				description: "hold",
+				input: z.object({}),
+				execute: async (_input, context) => {
+					seen = context.abortSignal;
+					entered.resolve();
+					await new Promise<void>((resolve) => {
+						if (context.abortSignal?.aborted === true) resolve();
+						else context.abortSignal?.addEventListener("abort", () => resolve(), { once: true });
+						release.promise.then(() => resolve());
+					});
+					return "late";
+				},
+			}),
+		};
+		const fake = await fakeAcp({ steps: [{ type: "tool", name: "hold", arguments: {} }] });
+		const run = fake.connect({
+			conversation: "c-acp",
+			command: "devin",
+			modelId: "swe-2-1-medium",
+			prompt: "hello",
+			tools,
+			signal: new AbortController().signal,
+		});
+		await entered.promise;
+		const pid = fake.wire().find((entry) => entry.type === "started")?.pid;
+		if (typeof pid !== "number") throw new Error("fake Devin did not report its pid");
+		process.kill(pid, "SIGKILL");
+		const timer = setTimeout(() => release.resolve(), 500);
+		try {
+			await expect(run).rejects.toThrow();
+			expect(seen).toBeDefined();
+			expect(seen!.aborted).toBe(true);
+		} finally {
+			clearTimeout(timer);
+			release.resolve();
+			await run.catch(() => {});
+		}
+	});
 });

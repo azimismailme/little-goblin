@@ -1649,7 +1649,8 @@ export class Runtime {
 			carries: step.carries ?? (() => true),
 			keepProviderExecuted:
 				!isClaudeStep(step) && !isAcpStep(step) && step.keepProviderExecuted === true,
-			...(isClaudeStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
+			...(isClaudeStep(step) || isAcpStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
+			...(isAcpStep(step) ? { quoteUser: true } : {}),
 			toolsInInput: !isClaudeStep(step) && !isAcpStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
 			onSource: (kind, key, bytes) => {

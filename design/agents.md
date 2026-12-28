@@ -145,20 +145,24 @@ second in-turn reader.
 
 ### ACP subagents
 
-A private agent child can run on Devin through the Agent Client Protocol
-(ACP, JSON-RPC 2.0 over stdio). Configure one provider:
+**Decision (operator, 2026-12-27, #1381):** A private agent child can run
+on Devin through the Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio).
+Configure one provider:
 
-```yaml
-providers:
-  devin:
-    kind: acp
-    agent: devin
-    command: devin
-    credentials: ~/.local/share/devin/credentials.toml
+```json5
+providers: {
+  devin: {
+    kind: "acp",
+    agent: "devin",
+    command: "devin",
+    credentials: "~/.local/share/devin/credentials.toml",
+  },
+}
 ```
 
 `command` is the binary name or path. Goblin passes the credentials path to
-the sandbox and never opens the file.
+the sandbox and never opens the file. An agent type with an ACP model must
+list its `tools`; spawn refuses it before a child exists.
 
 **Child-only.** An ACP model ref is refused for a normal chat, a public
 child, and every other model slot (`model`, `titleModel`, favorites, picker
@@ -177,10 +181,14 @@ Compaction summarizes on the same ACP model with no tools.
    file denies Devin's built-in `read`, `Read(**)`, `webfetch`, `web_search`
    and `Fetch(*)`. This stops Devin from reading local files or fetching URLs
    with its own tools. Network stays on for Devin's API.
-3. **Ask mode.** Devin starts in `ask` mode. Every lent tool is listed with
+3. **Ask mode.** Devin starts in `ask` mode. Ask mode alone was measured
+   NOT to be a boundary: Devin's own `read` tool read a file outside its
+   folder without asking. Every lent tool is listed with
    `annotations: { readOnlyHint: true }`, which opens Devin's ask-mode gate
    for it. The hint is only Devin's gate; Goblin's tool fence stays the
    authority.
+   If Devin reports leaving ask mode, Goblin stops lending tools at once,
+   cancels the run and fails it with `acp left ask mode`.
 4. **Permission allow-list.** When Devin asks permission for a tool call,
    Goblin allows `allow_once` only when its permission rule is
    `mcp__goblin__<lent tool>`. Shell calls, other MCP servers, unknown rules

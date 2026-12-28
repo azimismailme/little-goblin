@@ -126,6 +126,7 @@ describe("agent tool", () => {
 		conversation: parent,
 		parentTools,
 		intrinsicTools: [] as string[],
+		providerKind: (_provider: string) => undefined as string | undefined,
 	});
 
 	test("spawn defaults to general, captures the filtered tools, and notes the queue", async () => {
@@ -342,6 +343,27 @@ describe("agent tool", () => {
 		expect(agentInputSchema.safeParse({ action: "list" }).success).toBe(true);
 	});
 
+	test("spawn refuses an acp type with no tools list before any child exists", async () => {
+		let spawned = 0;
+		const engine = stubEngine({
+			spawn: async () => {
+				spawned += 1;
+				return { child: child("queued"), queued: true };
+			},
+		});
+		const type = { ...GENERAL_AGENT_TYPE, name: "acp-worker", model: "devin/swe-2-1-medium" };
+		const tool = agentTool({
+			...deps(engine),
+			types: new Map([[type.name, type]]),
+			providerKind: (provider: string) => (provider === "devin" ? "acp" : undefined),
+		});
+		const result = await executeUnknown(tool, { action: "spawn", type: "acp-worker", task: "look" });
+		expect(result).toMatchObject({
+			error: 'agent type "acp-worker" uses a subagent-only provider and must list its tools',
+		});
+		expect(spawned).toBe(0);
+	});
+
 	test("spawn has no responsibility link", () => {
 		const tool = agentTool(deps(stubEngine()));
 		const props = Object.keys(
@@ -354,7 +376,13 @@ describe("agent tool", () => {
 	test("withAgent mounts the tool and its description lists the types", async () => {
 		const tools = withAgent(
 			{ read_file: stubBaseTool, bash: stubBaseTool },
-			{ engine: stubEngine(), types, conversation: parent, intrinsicTools: [] },
+			{
+				engine: stubEngine(),
+				types,
+				conversation: parent,
+				intrinsicTools: [],
+				providerKind: () => undefined,
+			},
 		);
 		const tool = tools.agent;
 		if (tool === undefined || isHosted(tool)) throw new Error("agent tool not mounted");

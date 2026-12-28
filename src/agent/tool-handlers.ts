@@ -84,11 +84,14 @@ export async function settleToolCall(input: {
 			error: errorText,
 		};
 	}
+	let output: unknown = null;
+	let executed = false;
 	try {
-		const output = await tool.execute(parsed.data, {
+		output = await tool.execute(parsed.data, {
 			toolCallId,
 			...(signal !== undefined ? { abortSignal: signal } : {}),
 		});
+		executed = true;
 		if (tool.toModelOutput === undefined) {
 			return {
 				response: { content: [{ type: "text", text: resultText(output) }] },
@@ -106,7 +109,7 @@ export async function settleToolCall(input: {
 		const errorText = err instanceof Error ? err.message : String(err);
 		return {
 			response: { content: [{ type: "text", text: errorText }], isError: true },
-			output: null,
+			output: executed ? output : null,
 			error: errorText,
 		};
 	}

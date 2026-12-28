@@ -250,9 +250,6 @@ export function makeStepBuilder(
 				thinking: level,
 				prompt: prompt.sources.join("+"),
 			});
-			// The subscription lane: no resolveModel (the child CLI owns the
-			// API surface); the auth record rides the step and the engine
-			// resolves it into the child env only.
 			if (p?.kind === "acp") {
 				if (conv.agentType === null || conv.parentId === null || isPublic) {
 					throw new Error(
@@ -283,6 +280,9 @@ export function makeStepBuilder(
 				};
 				return acpStep;
 			}
+			// The subscription lane: no resolveModel (the child CLI owns the
+			// API surface); the auth record rides the step and the engine
+			// resolves it into the child env only.
 			if (p?.kind === "claude-code") {
 				if (deps.claudeEngine === undefined) {
 					throw new Error(

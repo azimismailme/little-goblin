@@ -131,6 +131,27 @@ describe("createToolBridge", () => {
 		expect(r).toEqual({ output: { payload: "raw" }, error: null });
 	});
 
+	test("a throwing toModelOutput keeps the execution output with the error", async () => {
+		const b = createToolBridge({
+			convId: "c",
+			tools: {
+				badShape: defineTool({
+					description: "shapes badly",
+					input: z.object({}),
+					execute: async () => ({ payload: "raw" }),
+					toModelOutput: () => {
+						throw new Error("shape boom");
+					},
+				}),
+			},
+		});
+		const r = await b.invoke("badShape", {});
+		expect(r.error).toBe("shape boom");
+		const adopted = b.adoptResult("badShape", {});
+		expect(adopted?.output).toEqual({ payload: "raw" });
+		expect(adopted?.error).toBe("shape boom");
+	});
+
 	test("a non-object schema degrades to a permissive arg wrapper", async () => {
 		const b = createToolBridge({ convId: "c", tools: tools() });
 		const r = await b.invoke("loose", { args: "anything" });

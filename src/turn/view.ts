@@ -63,6 +63,7 @@ export interface ViewContext {
 	carries: (mediaType: string, position: MediaPosition) => boolean;
 	keepProviderExecuted?: boolean;
 	quoteForeign?: (text: string) => string;
+	quoteUser?: boolean;
 	toolsInInput?: boolean;
 	pendingToolChange?: ToolChange | null;
 	skillRef: (
@@ -172,7 +173,13 @@ function systemEventAsUser(ctx: ViewContext, m: Message): Message {
 
 function quoteMachinery(ctx: ViewContext, original: Message, rendered: Message): Message {
 	const quote = ctx.quoteForeign;
-	if (quote === undefined || original.role !== "user" || !isMachineryMessage(original)) return rendered;
+	if (
+		quote === undefined ||
+		original.role !== "user" ||
+		(ctx.quoteUser !== true && !isMachineryMessage(original))
+	) {
+		return rendered;
+	}
 	return {
 		...rendered,
 		parts: rendered.parts.map((p) => (p.type === "text" ? { ...p, text: quote(p.text) } : p)),
@@ -540,7 +547,14 @@ export async function buildModelView(
 	for (const [i, m] of prepared.entries()) {
 		const renderedStart = messages.length;
 		if (slots[i]?.directText !== undefined) {
-			const direct: PromptMessage = { role: "user", content: slots[i]!.directText! };
+			const directText = slots[i]!.directText!;
+			const direct: PromptMessage = {
+				role: "user",
+				content:
+					ctx.quoteUser === true && ctx.quoteForeign !== undefined
+						? ctx.quoteForeign(directText)
+						: directText,
+			};
 			messages.push(direct);
 			unmergeable.add(direct);
 			continue;
