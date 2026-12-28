@@ -100,14 +100,20 @@ test("needs-you lists the newest first and undated items last", async () => {
 	expect(titles()).toEqual(["d", "c", "b"]);
 });
 
-test("tabs are Activity, Scheduled, Memory and Library; avatar and Bot page open profile", async () => {
+test("tabs are Activity, Memory and Library; the avatar opens the profile, and the sheet also has Bot page", async () => {
 	let profile = 0;
+	const click = async (selector: string) =>
+		act(async () => container.querySelector(selector)?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
 	await mount(0, [], { onOpenProfile: () => { profile += 1; } });
-	expect([...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(["Activity", "Scheduled", "Memory", "Library"]);
+	expect([...container.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute("aria-label"))).toEqual(["Activity", "Memory", "Library"]);
 	expect(container.querySelector(".goblin-profile-button .goblin-avatar img")?.getAttribute("src")).toBe("/app/goblin-portrait.webp");
-	await act(async () => container.querySelector(".goblin-profile-button")?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
+	expect(container.querySelector(".goblin-panel-header > .goblin-panel-footer")).toBeNull();
+	await click(".goblin-profile-button");
 	expect(profile).toBe(1);
-	await act(async () => container.querySelector(".goblin-panel-header > button:last-child")?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
+	await act(async () => root?.unmount());
+	root = null;
+	await mount(0, [], { variant: "sheet", onOpenProfile: () => { profile += 1; } });
+	await click(".goblin-panel-header > .goblin-panel-footer");
 	expect(profile).toBe(2);
 });
 
@@ -245,7 +251,7 @@ test("This chat lists busy then finished subagents and does not repeat its paren
 	const rows = [...container.querySelectorAll(".activity-subagents strong")].map((label) => label.textContent);
 	expect(rows).toEqual(["busy", "finished"]);
 	expect(container.querySelector(".activity-subagents .mark-working")).not.toBeNull();
-	expect(container.querySelector(".activity-subagents .mark-done")).not.toBeNull();
+	expect(container.querySelector('.activity-subagents .activity-icon[data-tone="done"]')).not.toBeNull();
 	expect([...container.querySelectorAll(".activity-row > strong")].map((label) => label.textContent))
 		.toContain("parent");
 	expect(container.querySelector(".goblin-panel-group")?.textContent).not.toBe("Running");
@@ -354,17 +360,26 @@ test("posts show in Activity by time beside finished work and open their chat", 
 	);
 	const rows = [...container.querySelectorAll(".goblin-panel-row")];
 	expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual([
-		"Backup finished.\nAll disks OK.",
+		"Backup finished.",
 		"old-task",
 		"Morning summary is ready.",
 		"From Telegram.",
 	]);
 	const posts = [...container.querySelectorAll(".goblin-panel-post")];
-	expect(posts.map((row) => row.tagName)).toEqual(["BUTTON", "BUTTON", "DIV"]);
+	expect(posts.map((row) => row.getAttribute("aria-expanded"))).toEqual(["false", "false", "false"]);
 	expect(posts[0]?.querySelector(".activity-detail")?.textContent).toBe("Post");
-	for (const row of posts.slice(0, 2)) {
-		await act(async () => row.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
-	}
+	const bodies = [...container.querySelectorAll(".activity-body")];
+	expect(bodies.map((body) => body.hasAttribute("hidden"))).toEqual([true, true, true]);
+	expect(bodies[0]?.querySelector("p")?.textContent).toBe("Backup finished.\nAll disks OK.");
+	const click = async (el: Element | null | undefined) =>
+		act(async () => el?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
+	await click(posts[0]);
+	expect(posts[0]?.getAttribute("aria-expanded")).toBe("true");
+	expect(bodies[0]?.hasAttribute("hidden")).toBe(false);
+	expect(conversations).toEqual([]);
+	await click(bodies[0]?.querySelector("button"));
+	await click(bodies[1]?.querySelector("button"));
+	expect(bodies[2]?.querySelector("button")).toBeNull();
 	expect(conversations).toEqual(["app/nightly"]);
 	expect(pages).toEqual(["rolling"]);
 	expect(container.textContent).not.toContain("Nothing running.");
@@ -389,6 +404,18 @@ test("Activity offers See all only when rows are hidden, and it opens the activi
 	expect(container.querySelectorAll(".goblin-panel-post")).toHaveLength(8);
 	await act(async () => seeAll()?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
 	expect(pages).toEqual(["activity"]);
+});
+
+test("a post with a title shows the title, then its text", async () => {
+	const data = {
+		...baseData(0),
+		activity: { busy: [], otherBusy: 0, posts: [{ id: 1, title: "Backup finished", text: "All disks OK.\nNext run Friday.", createdAt: "2026-11-21T03:00:00Z", conversation: null }] },
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	root = createRoot(container);
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	const row = container.querySelector(".goblin-panel-post");
+	expect(row?.querySelector("strong")?.textContent).toBe("Backup finished");
+	expect(row?.querySelector(".activity-detail")?.textContent).toBe("All disks OK. Next run Friday.");
 });
 
 test("delegation rows use their name and never show the brief", async () => {
@@ -425,7 +452,8 @@ test("activity marks statuses and shows status words", async () => {
 	expect(row("failed-job")?.classList.contains("activity-failed")).toBe(true);
 	expect(row("failed-job")?.querySelector(".activity-detail")?.textContent).toBe("pi · failed");
 	for (const name of ["done-job", "stopped-job"]) {
-		expect(row(name)?.querySelector(".mark-quiet")).toBeTruthy();
+		expect(row(name)?.querySelector('.activity-icon[data-tone="quiet"]')).toBeTruthy();
+		expect(row(name)?.querySelector(".mark")).toBeNull();
 		expect(row(name)?.classList.contains("activity-failed")).toBe(false);
 	}
 });
@@ -570,7 +598,7 @@ test("the Memory tab says memory is not configured, not that loading failed", as
 		await mount();
 		await act(async () => {
 			[...container.querySelectorAll<HTMLElement>('[role="tab"]')]
-				.find((tab) => tab.textContent === "Memory")!
+				.find((tab) => tab.getAttribute("aria-label") === "Memory")!
 				.click();
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		});
@@ -593,8 +621,6 @@ test("a scheduled program shows its next run in the server zone and names the zo
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
 	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
-	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
-	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
 	const row = [...container.querySelectorAll(".goblin-panel-row")].find((item) => item.textContent?.includes("morning brief"));
 	expect(row?.textContent).toContain(`Daily 00:00 ${tzAbbrev("Asia/Tokyo")} · next ${ts(nextRun, "Asia/Tokyo")}`);
 });
@@ -623,8 +649,9 @@ test("Scheduled lists reminders with programs by next time, with paused programs
 	const pages: string[] = [];
 	root = createRoot(container);
 	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={(page) => pages.push(page)} onOpenNote={() => {}} onOpenProfile={() => {}} />));
-	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
-	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
+	expect(container.querySelectorAll(".goblin-panel-row")).toHaveLength(2);
+	const more = [...container.querySelectorAll<HTMLElement>("button.goblin-panel-footer")].find((el) => el.textContent === "Show 3 more");
+	await act(async () => more?.click());
 	const rows = [...container.querySelectorAll(".goblin-panel-row")];
 	expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual([
 		"Take pills", "Water the plants", "Weekly report", "Manual check", "Paused chores",
@@ -647,8 +674,6 @@ test("Scheduled says nothing scheduled only when programs and reminders are empt
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
 	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
-	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
-	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
 	expect(container.textContent).toContain("Water the plants");
 	expect(container.textContent).not.toContain("Nothing scheduled.");
 	await act(async () => root?.unmount());
@@ -656,8 +681,6 @@ test("Scheduled says nothing scheduled only when programs and reminders are empt
 	const empty = { ...baseData(0), serverTimeZone: "UTC", programs: [], reminders: [] } as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
 	await act(async () => root?.render(<GoblinPanel data={empty} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
-	const emptyTab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
-	await act(async () => (emptyTab as unknown as HTMLElement | undefined)?.click());
 	expect(container.textContent).toContain("Nothing scheduled.");
 });
 
@@ -671,8 +694,6 @@ test("Scheduled says when reminders cannot load instead of looking empty", async
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
 	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
-	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
-	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
 	expect(container.textContent).toContain("Couldn't load reminders.");
 	expect(container.textContent).not.toContain("Nothing scheduled.");
 });
