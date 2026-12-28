@@ -11,8 +11,10 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 import type { ConfigRef } from "../config.ts";
-import { splitModelRef, type Config } from "../config-schema.ts";
-import { scopedAgentChildren, type AgentChildren } from "../agent-children.ts";
+import { splitModelRef } from "../config-schema.ts";
+import type { Config } from "../config-schema.ts";
+import { scopedAgentChildren } from "../agent-children.ts";
+import type { AgentChildren } from "../agent-children.ts";
 import { loadAgentTypes } from "../agent-types.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
@@ -34,19 +36,16 @@ import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
-import {
-	type DelegateToolDeps,
-	makeTools,
-	type TranscribeToolDeps,
-	type VisionToolDeps,
-} from "./tools/mod.ts";
+import { makeTools } from "./tools/mod.ts";
+import type { DelegateToolDeps, TranscribeToolDeps, VisionToolDeps } from "./tools/mod.ts";
 import { withAgent } from "./tools/agent.ts";
 import { agentChildToolNames } from "./tools/computer.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
 import { withGoblinCommands } from "./tools/goblin-channel.ts";
-import { publicLookupTool, type PublicLookupDeps } from "./tools/public-lookup.ts";
+import { publicLookupTool } from "./tools/public-lookup.ts";
+import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { requestSecretTool } from "./tools/request-secret.ts";
 import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
@@ -62,7 +61,8 @@ import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import { programBotId } from "../program-owner.ts";
 import type { GitHub } from "../github.ts";
 import type { SourceStore } from "../sources.ts";
-import { isHosted, type Tools } from "../tool.ts";
+import { isHosted } from "../tool.ts";
+import type { Tools } from "../tool.ts";
 import { PUBLIC_TOOL_NAMES } from "./tool-policy.ts";
 import { transcriptionChainIsLocal } from "./transcribe.ts";
 
@@ -79,25 +79,25 @@ export interface TurnToolsDeps {
 	botProposals?: BotProposals;
 	// DM-per-operator send for program hooks; conv-independent by
 	// construction. Absent when Telegram is disabled.
-	sendPrivate?(text: string): Promise<void>;
+	sendPrivate?: (text: string) => Promise<void>;
 	// Boot snapshot pair — a live config read can only hide the memory
 	// tools, never swap the endpoint mid-run (same freeze as delegation).
 	memory: {
 		client: HindsightClient;
 		config: NonNullable<Config["memory"]>;
-		noteRecall(ok: boolean): void;
+		noteRecall: (ok: boolean) => void;
 	} | null;
 	transcribe: TranscribeToolDeps["transcribe"];
-	delegateDeps(
+	delegateDeps: (
 		conv: Conversation,
 		workdir: string,
-	): DelegateToolDeps | undefined;
+	) => Omit<DelegateToolDeps, "owns"> | undefined;
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
 	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft" | "waitingDrafts">;
 	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "waitingDrafts" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
-	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
+	visionDepsFor: (conv: Conversation) => VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
 	desktops: Desktops | null;
 	t3: T3;
@@ -113,9 +113,9 @@ export interface TurnToolsDeps {
 	agents: AgentChildren | null;
 	// tg/guest.ts owns the exclusion policy — injected so tools never
 	// imports back into tg/.
-	filterGuests<V>(conv: Conversation, tools: Record<string, V>): Record<string, V>;
-	noteSkillRead?(abs: string): void;
-	noteSkillWrite?(conversationId: string, skill: string): void;
+	filterGuests: <V>(conv: Conversation, tools: Record<string, V>) => Record<string, V>;
+	noteSkillRead?: (abs: string) => void;
+	noteSkillWrite?: (conversationId: string, skill: string) => void;
 	publicWebTools?: () => Tools;
 }
 
@@ -203,6 +203,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			const owner = direct?.botId ?? (parent === null ? null : store.bots.membership(parent)?.botId ?? null);
 			return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
 		};
+		const reaches = (target: string | null): boolean => {
+			const caller = store.bots.membership(conv.id)?.botId ?? startedAs;
+			return caller === LITTLE_GOBLIN_BOT_ID || (target !== null && programBotId(store, target) === caller);
+		};
 		const mailbox = deps.mailbox;
 		const madeWatches = new Set<number>();
 		const tools = makeTools({
@@ -213,6 +217,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				get conversationId() {
 					return reminderOwner();
 				},
+				writtenIn: conv.id,
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
 				now: deps.now,
@@ -279,10 +284,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				channel === "app" || channel === "telegram"
 					? {
 							programs,
-							owns: (target) => {
-								const caller = store.bots.membership(conv.id)?.botId ?? startedAs;
-								return caller === LITTLE_GOBLIN_BOT_ID || programBotId(store, target) === caller;
-							},
+							owns: reaches,
 							target: targetOf(conv),
 							programRunId: conv.programRunId,
 							...(context?.ownsScheduledRun ? { ownsScheduledRun: context.ownsScheduledRun } : {}),
@@ -338,7 +340,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					}
 				: undefined,
 			// Boot fixtures under a live gate.
-			delegate,
+			delegate: delegate === undefined
+				? undefined
+				: { ...delegate, owns: (d) => reaches(d.appConversation) },
 			// Only the approval gate's request closure — the send credential lives behind the taps.
 			mail:
 				(channel === "app" || channel === "telegram") && configRef.current.mail !== undefined
@@ -497,7 +501,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				if (tool !== undefined) picked[name] = tool;
 			}
 			childAllows = allow;
-			surfaced = picked as typeof tools;
+			surfaced = picked;
 		} else if (agents !== null) {
 			surfaced = withAgent(tools, {
 				engine: scopedAgentChildren(agents, store.bots, conv.id),

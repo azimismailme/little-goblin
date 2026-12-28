@@ -24,27 +24,25 @@ import { openAppPush } from "./app-push.ts";
 import { createFcmSender } from "./fcm.ts";
 import { appendAuthRecord, loadAuth } from "./auth.ts";
 import { wireDelivery } from "./boot/delivery.ts";
+import { lateSigninGuards } from "./boot/signin-guards.ts";
 import { openTelegramAttach } from "./boot/telegram-attach.ts";
 import { newestTurnCall, openCacheObservation } from "./cache-observation.ts";
 import { createIdleCompactor } from "./idle-compaction.ts";
 import { openCachePruning } from "./cache-pruning.ts";
 import { sweepScreenshotFrames } from "./frame-stubs.ts";
-import {
-	type ConfigRef,
-	loadConfig,
-	missingAuthNames,
-	warnOnExampleOperator,
-} from "./config.ts";
+import { loadConfig, missingAuthNames, warnOnExampleOperator } from "./config.ts";
+import type { ConfigRef } from "./config.ts";
 import type { Config } from "./config-schema.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { ensureDir, ensureHomeLayout, paths } from "./home-layout.ts";
 import { acquireHomeLock } from "./home-lock.ts";
-import { type BootPins, sandboxConfigured, wireConfigWrite } from "./config-pins.ts";
+import { sandboxConfigured, wireConfigWrite } from "./config-pins.ts";
+import type { BootPins } from "./config-pins.ts";
 import { captureConversationSettings, openStore } from "./conversation.ts";
 import { delegationWake, makeDelegateDeps, wireDelegation } from "./delegation-lifecycle.ts";
 import { makeT3 } from "./t3.ts";
 import { makeGitHub } from "./github.ts";
-import { reminderChat } from "./reminder-chat.ts";
+import { reminderChat, reminderDelivery, watchNoticeChat } from "./reminder-chat.ts";
 import { makeReminders } from "./reminders.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
@@ -52,13 +50,13 @@ import { makeAsks } from "./asks.ts";
 import { makeTaskPass } from "./task-pass.ts";
 import { makeTaskSecrets } from "./task-secrets.ts";
 import { makeBrowserSignins } from "./browser-signins.ts";
-import type { BrowserSignins } from "./browser-signins.ts";
 import { makeHandovers } from "./handovers.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
 import { makeDesktops } from "./desktops.ts";
 import { openDesktops } from "./desktops-store.ts";
-import { type AppChannelDeps, handleAppApi, resolveAppAuth } from "./http/app-channel.ts";
+import { handleAppApi, resolveAppAuth } from "./http/app-channel.ts";
+import type { AppChannelDeps } from "./http/app-channel.ts";
 import { openAppLive } from "./http/app-live.ts";
 import { startHttp } from "./http/mod.ts";
 import { makeDesktopStreams } from "./http/desktop-streams.ts";
@@ -68,7 +66,8 @@ import { wireMailAuthority } from "./mail-authority.ts";
 import { startMailApproval, unavailableMailLane } from "./mail-approval.ts";
 import { openOutbox } from "./mail-outbox.ts";
 import { makeMailNoticeRouter, startMailWatcher } from "./mail-watcher.ts";
-import { inboxIdentity, senderIdentity, type MailboxReader, type MailboxSender } from "./mailbox.ts";
+import { inboxIdentity, senderIdentity } from "./mailbox.ts";
+import type { MailboxReader, MailboxSender } from "./mailbox.ts";
 import { makeImapMailbox } from "./mailbox-imap.ts";
 import { makeSmtpMailbox } from "./mailbox-smtp.ts";
 import { startMailboxWatcher } from "./mailbox-watcher.ts";
@@ -95,7 +94,8 @@ import {
 	writeSkillUsage,
 } from "./skill-usage.ts";
 import { skillUnderPath } from "./turn/skill-attribution.ts";
-import { launchPin, type SpinOffDeps } from "./spinoff.ts";
+import { launchPin } from "./spinoff.ts";
+import type { SpinOffDeps } from "./spinoff.ts";
 import { telegramAddressOf } from "./targets.ts";
 import { filterGuestTools } from "./tg/guest.ts";
 import { sendMailNotice } from "./tg/mail-approval.ts";
@@ -115,7 +115,7 @@ import { every, sleep } from "./timing.ts";
 
 // The file sink attaches before anything that can fail — boot errors
 // must land in goblin.log, not stderr against an empty log.
-setLogFile(paths.logFile());
+setLogFile(paths.logFile(), null);
 process.on("unhandledRejection", (reason: unknown) => {
 	log.error("unhandled rejection", reason);
 });
@@ -141,6 +141,7 @@ try {
 	log.error("home lock refused", err, { home });
 	process.exit(1);
 }
+setLogFile(paths.logFile());
 log.info("home lock acquired", { pid: process.pid, home });
 
 async function boot() {
@@ -467,7 +468,7 @@ async function boot() {
 		reader: mailPoller,
 		smtpSender,
 		lanes: mailLanes,
-		appRollDestination: store.appRollDestination,
+		appRollDestination: (conversationId) => store.appRollDestination(conversationId),
 	});
 
 	// The shared program grant owner — the durable decision path is one
@@ -513,6 +514,7 @@ async function boot() {
 		store,
 		observation: cacheObservations,
 		paths,
+		changed: (conversationId) => runtime.emitConversationHistory(conversationId),
 		notify: (conversationId, skills) =>
 			sendSkillProposedNotice(attach.api(), conversationId, skills, paths.skillsProposed()),
 		recordSources: (conversationId, reviewId, skills) => {
@@ -541,6 +543,7 @@ async function boot() {
 		configRef,
 		auth,
 		push: appPush,
+		asks,
 		gate: system1Gate,
 		programs,
 		sources,
@@ -558,16 +561,16 @@ async function boot() {
 		push: appPush,
 	});
 	delivery.firingDeps.flushReminders = () => {
-		const fired = reminders.deliverDue({
-			chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
-			append: (id, text) => void store.append(id, [noticeMessage(text)]),
+		const fired = reminders.deliverDue(reminderDelivery({
+			store,
+			sources,
+			config: () => configRef.current,
+			oweRing: (id, key) => appPush.oweNotice(id, { key, body: "A reminder is due" }),
+		}));
+		for (const { conversationId } of fired) runtime.emitConversationHistory(conversationId);
+		appPush.sendOwedNotices().catch((err: unknown) => {
+			log.warn("stored pushes not sent — stay owed", err);
 		});
-		for (const { id, conversationId, scheduledFor } of fired) {
-			runtime.emitConversationHistory(conversationId);
-			appPush.notifyNotice(conversationId, { key: `reminder:${id}:${scheduledFor}`, body: "A reminder is due" }).catch((err: unknown) => {
-				log.warn("reminder push failed", err, { reminder: id });
-			});
-		}
 	};
 	const mailboxWatcher = startMailboxWatcher({
 		reader: mailboxReader,
@@ -584,7 +587,7 @@ async function boot() {
 	// the agent-children engine — a computer child's settlement
 	// releases its leases through it, boot recovery included. Boot-frozen
 	// like delegation: pool limits are one snapshot.
-	const signinGuards: Partial<Pick<BrowserSignins, "claimGuard" | "endTask" | "heldBrowser" | "liftLock">> = {};
+	const signinGuards = lateSigninGuards();
 	const desktopsBoot = config.desktops;
 	const desktops =
 		desktopsBoot !== undefined
@@ -592,9 +595,7 @@ async function boot() {
 					podman,
 					store: openDesktops(paths.db()),
 					config: () => desktopsBoot,
-					claimGuard: async (name, holder) => await signinGuards.claimGuard?.(name, holder),
-					heldBrowser: (name) => signinGuards.heldBrowser?.(name),
-					liftLock: async (name) => await signinGuards.liftLock?.(name),
+					...signinGuards.desktops,
 				})
 			: null;
 
@@ -611,7 +612,7 @@ async function boot() {
 		maxRunning: () => configRef.current.agents?.maxRunning ?? 3,
 		now: wallClock,
 		desktops: () => desktops,
-		beforeLeaseRelease: async (child, desktop) => await signinGuards.endTask?.(child, desktop),
+		beforeLeaseRelease: signinGuards.beforeLeaseRelease,
 	});
 
 	// The delegation lifecycle wakes through the shared wakeDeps — its
@@ -656,12 +657,7 @@ async function boot() {
 				shareId: () => configRef.current.taskSecretVaultShareId,
 				now: wallClock,
 			});
-	if (browserSignins !== undefined) {
-		signinGuards.claimGuard = browserSignins.claimGuard;
-		signinGuards.endTask = browserSignins.endTask;
-		signinGuards.heldBrowser = browserSignins.heldBrowser;
-		signinGuards.liftLock = browserSignins.liftLock;
-	}
+	if (browserSignins !== undefined) signinGuards.bind(browserSignins);
 	const makeTurnTools = makeTurnToolsFactory({
 		now: wallClock,
 		configRef,
@@ -731,6 +727,11 @@ async function boot() {
 		readPr: (repository, number) => github.readPr(repository, number),
 		now: wallClock,
 		chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
+		noticeChat: (id) => watchNoticeChat({ store, config: () => configRef.current }, id),
+		notice: (chat, text) => {
+			store.append(chat, [noticeMessage(text)]);
+			runtime.emitConversationHistory(chat);
+		},
 	});
 	const OBSERVE_MS = 60_000;
 	const watchTicker = every(OBSERVE_MS, "watch observe", () => watchObserver.observe(), { unref: true });
@@ -788,6 +789,7 @@ async function boot() {
 	});
 	const operatorSeams = makeOperatorSeams({
 		store,
+		historyChanged: (conversationId) => runtime.emitConversationHistory(conversationId),
 		memory,
 		...(outageTracker === null ? {} : { memoryOutage: outageTracker }),
 		programs,
@@ -796,7 +798,7 @@ async function boot() {
 		// Temp-skill previews score through the same gate as the mail
 		// injection check — absent = the endpoint answers 503.
 		...(system1Gate
-			? { skillFetch: { gate: system1Gate as Pick<typeof system1Gate, "decide"> } }
+			? { skillFetch: { gate: system1Gate } }
 			: {}),
 		auth,
 		paths,

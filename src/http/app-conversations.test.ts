@@ -241,6 +241,7 @@ describe("app conversations", () => {
 					messages: unknown[];
 					start: number;
 					olderCursor: string | null;
+					throughSeq: number;
 					ratings: unknown[];
 					rateableMessageIds: unknown[];
 					compactions: unknown[];
@@ -249,6 +250,7 @@ describe("app conversations", () => {
 				messages: [],
 				start: 0,
 				olderCursor: null,
+				throughSeq: 0,
 				ratings: [],
 				rateableMessageIds: [],
 				compactions: [],
@@ -296,6 +298,10 @@ describe("app conversations", () => {
 		try {
 			const chat = store.resolve(appAddress("read-route"), "/w");
 			store.append(chat.id, [{ id: "a1", role: "assistant", parts: [{ type: "text", text: "reply" }] }]);
+			const unread = (await (await call("/api/app/conversations")).json() as { conversations: { newReply: number | null }[] }).conversations[0]?.newReply;
+			const shown = await (await call("/api/app/conversations/read-route/messages")).json() as { throughSeq: number };
+			expect(unread).toBe(1);
+			expect(shown.throughSeq).toBe(1);
 			const post = (body: string, method = "POST") =>
 				call(`/api/app/conversations/${encodeURIComponent("read-route")}/read`, {
 					method,
@@ -479,6 +485,26 @@ describe("app conversations", () => {
 			expect(newer.status).toBe(404);
 		} finally {
 			http.stop();
+		}
+	});
+
+	test("a chat with a reply that is not JSON still opens and names the reply by its place", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const { id } = store.resolve(appAddress("damaged-01"), "/w");
+			store.append(id, [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }]);
+			store.append(id, [{ id: "a1", role: "assistant", parts: [{ type: "text", text: "lost" }] }], { anchorSeq: 1 });
+			store.append(id, [{ id: "u2", role: "user", parts: [{ type: "text", text: "again" }] }]);
+			store.append(id, [{ id: "a2", role: "assistant", parts: [{ type: "text", text: "kept" }] }], { anchorSeq: 3 });
+			store.db.run("UPDATE events SET data = '{\"v\":1,' WHERE conversation_id = ? AND seq = 2", [id]);
+			const res = await call("/api/app/conversations/damaged-01/messages");
+			expect(res.status).toBe(200);
+			const page = (await res.json()) as { messages: { id: string }[]; rateableMessageIds: string[] };
+			expect(page.messages.map((m) => m.id)).toEqual(["u1", "corrupt-2", "u2", "a2"]);
+			expect(page.rateableMessageIds).toEqual(["corrupt-2", "a2"]);
+		} finally {
+			http.stop();
+			store.close();
 		}
 	});
 
@@ -864,6 +890,32 @@ describe("app conversations", () => {
 				cancelled: 0,
 			});
 			expect(store.get("app/chat-01")!.memoryExcluded).toBe(false);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("memory off also cancels waiting saves of the chat's older program runs", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const home = store.resolve(appAddress("chat-01"), "/w");
+			const run = store.resolve(appAddress("run-01"), "/w");
+			store.db.run("UPDATE conversations SET program_home = ? WHERE id = ?", [home.id, run.id]);
+			const op = store.memoryQueue.enqueue("0".repeat(64), {
+				id: "exchange/app/run-01/1/a",
+				content: "Operator: hi\nGoblin: hello",
+				timestamp: new Date().toISOString(),
+				conversationId: run.id,
+				sourceIds: ["u1", "a1"],
+			});
+			const off = await call("/api/app/conversations/chat-01/memory", {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ memoryExcluded: true }),
+			});
+			expect(await off.json()).toEqual({ memoryExcluded: true, cancelled: 1 });
+			expect(store.memoryQueue.get(op)).toBeNull();
+			expect(store.get(run.id)!.memoryExcluded).toBe(true);
 		} finally {
 			http.stop();
 		}

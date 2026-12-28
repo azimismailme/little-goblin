@@ -1,10 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { ensureBotsSchema } from "./bots.ts";
 import { isPrivateChatId, rollingDmOrdinal } from "./conversation-address.ts";
-import { CAUSAL_KEY_SQL, type Row } from "./conversation-queries.ts";
+import { CAUSAL_KEY_SQL, MESSAGE_ID_SQL } from "./conversation-queries.ts";
+import type { Row } from "./conversation-queries.ts";
 import { ensureAppPushSchema } from "./app-push-schema.ts";
 import { ensureClaudeSessionsSchema } from "./claude-sessions.ts";
 import { log } from "./log.ts";
+import { MemoryQueue } from "./memory/queue.ts";
 import { ensureNotesSchema } from "./notes.ts";
 import { ensureChatNotePinsSchema } from "./chat-note-pins.ts";
 import { ensureProjectsSchema } from "./projects.ts";
@@ -13,6 +15,7 @@ import { ensureWakeSchema } from "./wake-store.ts";
 import { ensureWatchesSchema } from "./watches.ts";
 import { ensureWindowSchema } from "./window-capture.ts";
 import { ensureSourcesSchema } from "./sources.ts";
+import { ensureRawToolResultsSchema } from "./raw-tool-results.ts";
 
 export function ensureSourcesTrackedColumn(db: Database): void {
 	const exists = db
@@ -87,6 +90,29 @@ function ensureEventIndex(db: Database, index: EventIndex, tokenizer: string): v
 				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`).changes;
 		if (rows > 0) log.info("history search index built", { index, rows });
 	}
+}
+
+function addProgramHome(db: Database): void {
+	db.transaction(() => {
+		db.run("ALTER TABLE conversations ADD COLUMN program_home TEXT");
+		const tables = db
+			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('programs', 'program_runs')")
+			.get();
+		if (tables?.n !== 2) return;
+		const linked = db.run(`UPDATE conversations SET program_home = (
+				SELECT p.target FROM program_runs r JOIN programs p ON p.id = r.program_id
+				WHERE r.id = conversations.program_run_id
+			) WHERE program_run_id IS NOT NULL`).changes;
+		const excluded = db
+			.query<{ id: string }, []>(`UPDATE conversations SET memory_excluded = 1
+				WHERE memory_excluded = 0
+				AND program_home IN (SELECT id FROM conversations WHERE memory_excluded = 1)
+				RETURNING id`)
+			.all()
+			.map(({ id }) => id);
+		const cancelled = excluded.length === 0 ? 0 : new MemoryQueue(db).cancelConversations(excluded);
+		log.info("run chats linked to their program's chat", { runs: linked, excluded: excluded.length, cancelled });
+	})();
 }
 
 export function ensureConversationSchema(db: Database): void {
@@ -190,6 +216,7 @@ export function ensureConversationSchema(db: Database): void {
 	if (!convCols.has("program_run_id")) {
 		db.run("ALTER TABLE conversations ADD COLUMN program_run_id INTEGER");
 	}
+	if (!convCols.has("program_home")) addProgramHome(db);
 	// The epoch high-water mark outlives its conversation row: a deleted
 	// id's final epoch is recorded on delete, and every later mint of the
 	// same id starts above it — a turn that captured a token under the old
@@ -253,6 +280,8 @@ export function ensureConversationSchema(db: Database): void {
 	db.run(
 		`CREATE INDEX IF NOT EXISTS events_causal ON events(conversation_id, ${CAUSAL_KEY_SQL}, seq)`,
 	);
+	db.run(`CREATE INDEX IF NOT EXISTS events_message_id ON events(conversation_id, ${MESSAGE_ID_SQL}, seq)`);
+	db.run("CREATE INDEX IF NOT EXISTS events_skeleton ON events(conversation_id, seq, anchor_seq, role, created_at)");
 	// Contentless FTS5, not external-content — events stores JSON
 	// envelopes, so there is no plain-text column to point at. Created
 	// before the envelope migration below so the update trigger re-indexes
@@ -507,4 +536,5 @@ export function ensureConversationSchema(db: Database): void {
 		);
 		log.info("history payload envelopes migrated", { rows: bare });
 	}
+	ensureRawToolResultsSchema(db);
 }

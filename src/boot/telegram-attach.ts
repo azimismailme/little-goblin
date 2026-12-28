@@ -36,6 +36,7 @@ import type { ProgramApproval } from "../program-approval.ts";
 import type { Runtime } from "../runtime.ts";
 import type { SkillSources } from "../skill-provenance.ts";
 import type { System1Client } from "../system1.ts";
+import { chatNameInTelegram } from "../tg/chat-name.ts";
 import { makeBotCleanup } from "../tg/cleanup.ts";
 import { withTimeout } from "../tg/deadline.ts";
 import { makeTelegramMailLane, startTelegramMailApproval } from "../tg/mail-approval.ts";
@@ -82,7 +83,7 @@ export interface TelegramAttachStart {
 	/** The shared mail lanes — attach swaps the telegram lane in, detach
 	 *  restores the unavailable lane. */
 	mailLanes: { telegram: MailApprovalLane };
-	rewireWake(api: WakeApi): void;
+	rewireWake: (api: WakeApi) => void;
 	/** scheduler.tick() — catch up occurrences held while unattached. */
 	tick(): void;
 	/** The /curator door's provenance read — managed names for status and
@@ -104,7 +105,7 @@ export interface TelegramAttach {
 	botToken(): string | undefined;
 	/** Joins in-flight Telegram approval taps — reads the adapter slot
 	 *  live so joins never race a post-boot detach. */
-	stopProgramApproval(): Promise<void>;
+	stopProgramApproval: () => Promise<void>;
 	/** Kick the deferred init task — exactly once, after HTTP, the
 	 *  scheduler and the mail watcher stand. */
 	start(deps: TelegramAttachStart): void;
@@ -112,7 +113,7 @@ export interface TelegramAttach {
 	 *  can no longer bind), detaches routing, stops polling only if it is
 	 *  actually running, drains intake, and joins the init task — all
 	 *  under the caller's shared drain budget, never its own timer. */
-	stop(): Promise<void>;
+	stop: () => Promise<void>;
 }
 
 export function openTelegramAttach(deps: TelegramAttachDeps): TelegramAttach {
@@ -295,14 +296,14 @@ export function openTelegramAttach(deps: TelegramAttachDeps): TelegramAttach {
 								running.bot.api,
 								pending.interrupted,
 								configRef.current.operators,
-								(id) => startDeps.store.get(id)?.title ?? undefined,
+								(id) => chatNameInTelegram(startDeps.store.get(id)),
 								startDeps.journal,
 							);
 							sendStrandedInputNotices(
 								running.bot.api,
 								pending.stranded,
 								configRef.current.operators,
-								(id) => startDeps.store.get(id)?.title ?? undefined,
+								(id) => chatNameInTelegram(startDeps.store.get(id)),
 								startDeps.journal,
 							);
 						}

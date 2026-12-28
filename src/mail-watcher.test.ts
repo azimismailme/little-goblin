@@ -24,7 +24,7 @@ import { openStore } from "./conversation.ts";
 import type { Runtime } from "./runtime.ts";
 import type { TurnSink } from "./turn/sink.ts";
 import type { Config } from "./config-schema.ts";
-import { sleep, waitUntil } from "./testkit.ts";
+import { fakeTimers, nextTurn, waitUntil } from "./testkit.ts";
 import { fakeGws } from "./testkit/fake-gws.ts";
 
 let dirs: string[] = [];
@@ -267,6 +267,7 @@ function nonEmptyFires(h: Harness): Array<{ program: number; matches: string[] }
 
 describe("mail watcher", () => {
 	test("the ticker scans on its interval and stops scanning once stopped", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		let scans = 0;
 		const w = startMailWatcher(
@@ -284,12 +285,12 @@ describe("mail watcher", () => {
 		);
 		watchers.push(w);
 		try {
-			await waitUntil(() => scans >= 3, "boot scan plus two ticks");
+			await clock.until(() => scans >= 3, "boot scan plus two ticks", 5);
 		} finally {
 			await w.stop();
 		}
 		const seen = scans;
-		await sleep(30);
+		await clock.advance(5, 5);
 		expect(scans).toBe(seen);
 	});
 
@@ -799,18 +800,20 @@ describe("mail watcher", () => {
 		h.programs.setMailHistory(p.id, "100", 0);
 		let release!: () => void;
 		const parked = new Promise<void>((resolve) => (release = resolve));
+		const polling = Promise.withResolvers<void>();
 		h.pollImpl = async () => {
+			polling.resolve();
 			await parked;
 			return { hits: [hit("m1")], historyId: "120" };
 		};
 		const w = start(h);
 		const scan = w.tick();
-		await Bun.sleep(5);
+		await polling.promise;
 		let joined = false;
 		const stopped = w.stop().then(() => {
 			joined = true;
 		});
-		await Bun.sleep(5);
+		await nextTurn();
 		// Still parked in the Gmail call: stop() must not have resolved.
 		expect(joined).toBe(false);
 		release();

@@ -54,9 +54,11 @@ import {
 	UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
 import { describe, LoadFailed, relTime } from "./opsShared.tsx";
+import { useClearClosedAnswers } from "./askAnswer.ts";
+import { holdReload } from "./holds.ts";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
-import { handOffComposerDraft } from "./chat/useSubmit.ts";
+import { handOffComposerDraft, takeFocus } from "./chat/useSubmit.ts";
 import { moveVoiceNotes } from "./chat/keptNotes.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
@@ -75,6 +77,7 @@ import { ConversationRow } from "./ConversationList.tsx";
 import { HomeList, useHomeList } from './HomeList.tsx';
 import type { RenderRow } from './HomeList.tsx';
 import { useMarkRead } from "./useMarkRead.ts";
+import type { ShownHistory } from "./useMarkRead.ts";
 import { useFlip } from "./useFlip.ts";
 import { GoblinFace } from "./GoblinFace.tsx";
 import { flatLine, flatTitle } from "./flatText.ts";
@@ -292,6 +295,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		target: ShareTarget;
 		n: number;
 	} | null>(null);
+	const shareWaits = pendingShare.share !== null || sendToShare !== null || shareDraft !== null;
+	useEffect(() => (shareWaits ? holdReload() : undefined), [shareWaits]);
+	useClearClosedAnswers();
 	const shareSequence = useRef(0);
 	const conversationsLive = useLive("conversations");
 	const notesLive = useLive("notes");
@@ -318,6 +324,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const [botRollLanding, setBotRollLanding] = useState<{
 		conversationId: string;
 		messageId?: string;
+		focus?: boolean;
 	} | null>(null);
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	// Chat column width — a header selector on the chat page, persisted
@@ -507,6 +514,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		if (notedRoll.current !== null) moveVoiceNotes(notedRoll.current, newestRoll);
 		notedRoll.current = newestRoll;
 	}, [newestRoll]);
+	const handOffDraft = useCallback((from: string, to: string) => {
+		try {
+			handOffComposerDraft(from, to);
+		} catch (err) {
+			setRowError(`Couldn't move your draft into the new chat: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}, []);
 	const [starterDraftMoved, setStarterDraftMoved] = useState(false);
 	useLayoutEffect(() => {
 		if (rollingDraftTarget === null) {
@@ -514,13 +528,28 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			return;
 		}
 		if (starterDraftMoved) return;
-		try {
-			handOffComposerDraft("rolling", rollingDraftTarget);
-		} catch (err) {
-			setRowError(`Couldn't move your draft into the new chat: ${err instanceof Error ? err.message : String(err)}`);
-		}
+		handOffDraft("rolling", rollingDraftTarget);
 		setStarterDraftMoved(true);
-	}, [rollingDraftTarget, starterDraftMoved]);
+	}, [rollingDraftTarget, starterDraftMoved, handOffDraft]);
+	const rollHead = rollingRouted ?? newestRoll;
+	const [draftRoll, setDraftRoll] = useState(rollHead);
+	const olderRollByHand = useRef(false);
+	const listBehind = rollingChain.some((roll) => roll.id === rollHead) && !rollingChain.some((roll) => roll.id === draftRoll);
+	useLayoutEffect(() => {
+		if (rollHead === null || draftRoll === rollHead) return;
+		if (draftRoll !== null && !listBehind && !olderRollByHand.current) {
+			handOffDraft(draftRoll, rollHead);
+			if (takeFocus(draftRoll)) setRollFocus((n) => n + 1);
+		}
+		setDraftRoll(rollHead);
+	}, [rollHead, draftRoll, listBehind, handOffDraft]);
+	const [botDraftMove, setBotDraftMove] = useState<{ from: string; to: string } | null>(null);
+	useLayoutEffect(() => {
+		if (botDraftMove === null) return;
+		handOffDraft(botDraftMove.from, botDraftMove.to);
+		if (takeFocus(botDraftMove.from)) setBotRollLanding((landing) => landing && { ...landing, focus: true });
+		setBotDraftMove(null);
+	}, [botDraftMove, handOffDraft]);
 	useEffect(() => {
 		if (!(route.kind === "page" && route.page === "rolling")) {
 			setRollingViewing(null);
@@ -541,7 +570,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const composeStaged = route.kind === "home" && route.composing;
 	const railCurrent = route.kind === "conversation" || route.kind === "window" ? route.id : null;
 	const openRoll = route.kind === "page" && route.page === "rolling" ? rollingId : null;
-	const seen = useMarkRead(token, current ?? openRoll);
+	const [shownHistory, setShownHistory] = useState<ShownHistory | null>(null);
+	const historyShown = useCallback((id: string, throughSeq: number, noticeSeq: number | null) => setShownHistory({ id, throughSeq, noticeSeq }), []);
+	const seen = useMarkRead(token, current ?? openRoll, shownHistory);
 	const desktopScope = current ?? openRoll;
 	const page: Page = route.kind === "home" || route.kind === "conversation"
 		? "chat"
@@ -1282,10 +1313,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const rollChat = async (botId?: string): Promise<string | null> => {
 		const from = botId === undefined ? rollingId : current;
 		const routeAt = routeRef.current;
+		olderRollByHand.current = botId === undefined && from !== draftRoll;
 		try {
 			const result = await rollRollingChat(token, botId);
 			if (from !== null && from !== result.conversationId)
 				moveComposerDraft(from, result.conversationId);
+			if (botId === undefined) setDraftRoll(result.conversationId);
 			if (routeRef.current === routeAt) {
 				if (botId !== undefined && routeAt.kind === "conversation") {
 					setBotRollLanding({ conversationId: result.conversationId });
@@ -1301,6 +1334,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			return null;
 		} catch (err) {
 			return err instanceof Error ? err.message : String(err);
+		} finally {
+			olderRollByHand.current = false;
 		}
 	};
 	const askForBot = async (text: string): Promise<boolean> => {
@@ -1627,7 +1662,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					{page === "window" && <span className="header-title">Context window</span>}
 					{page === "archive" && <span className="header-title">Archive</span>}
 									{page === "rolling" && <span className="header-title main-title">Little Goblin</span>}
-									{page === "bot" && <span className="header-title">{panelName}</span>}
+									{page === "bot" && <span className="header-title phone-title">{panelName}</span>}
 					{page === "notes" && <span className="header-title">Notes</span>}
 					{page === "note" && <span className="header-title">Note</span>}
 					{PAGES.some((p) => p.key === page) && (
@@ -1941,9 +1976,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								}
 							/>
 						</div>
-					) : (
+					) : botDraftMove?.to === current ? null : (
 							<ChatView
 								key={current}
+								onHistoryShown={historyShown}
 								token={token}
 								conversationId={current}
 								deleted={deletedChat === current}
@@ -1957,13 +1993,16 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								onSeeded={() => setSeed(null)}
 								onSendAccepted={() => void acted("conversations")}
 								onRollingAccepted={(id, _rolled, messageId) => {
-									if (id === current || routeRef.current !== route) return;
+									if (id === current) return;
+									if (!sameRoute(routeRef.current, route) || routeRef.current === route)
+										setBotDraftMove({ from: current, to: id });
+									if (routeRef.current !== route) return;
 									setBotRollLanding({ conversationId: id, messageId });
 									void select(id, { skipDirtyGuard: true });
 								}}
 								onRoll={currentMainBot === undefined ? undefined : () => rollChat(currentMainBot.id)}
 								rollDisabled={currentMainBot !== undefined && all.some((chat) => chat.id === botMainId && chat.busy)}
-								focusSignal={botRollLanding?.conversationId === current && botRollLanding.messageId === undefined ? 1 : undefined}
+								focusSignal={botRollLanding?.conversationId === current && (botRollLanding.messageId === undefined || botRollLanding.focus === true) ? 1 : undefined}
 								followAfter={botRollLanding?.conversationId === current ? botRollLanding.messageId : undefined}
 								onFollowStarted={() => setBotRollLanding((landing) => landing?.conversationId === current ? null : landing)}
 								header={currentMainBot === undefined ? undefined : (
@@ -2064,9 +2103,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								}}
 							/>
 						</div>
-					) : !starterDraftMoved ? null : (
+					) : !starterDraftMoved || (rollingId === rollHead && draftRoll !== rollHead) ? null : (
 						<ChatView
 							key={`rolling:${rollingId}`}
+							onHistoryShown={historyShown}
 							token={token}
 							conversationId={rollingId}
 							shared={sharedFor({ kind: "rolling" })}
@@ -2086,6 +2126,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							}}
 							onRollingAccepted={(id, _rolled, messageId) => {
 								if (id === rollingId) return;
+								if (rollingViewing !== null) setDraftRoll(rollingViewing);
 								setRollingViewing(null);
 								setRollingRouted(id);
 								setRollingFollow({ conversationId: id, messageId });

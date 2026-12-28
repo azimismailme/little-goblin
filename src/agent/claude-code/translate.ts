@@ -183,7 +183,8 @@ export type ClaudeEvent =
 	| ClaudeApiRetryEvent
 	| ClaudeRateLimitEvent
 	| ClaudeResultEvent
-	| ClaudeFoldedEvent;
+	| ClaudeFoldedEvent
+	| { type: "alive" };
 
 // ---------- the injectable query seam ----------
 

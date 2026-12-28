@@ -11,7 +11,8 @@ const STARTED = new Date("2026-12-20T09:00:05.000Z");
 function createPrograms(db: Database): void {
 	db.exec(`CREATE TABLE programs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		enabled INTEGER NOT NULL DEFAULT 1
+		enabled INTEGER NOT NULL DEFAULT 1,
+		target TEXT
 	)`);
 }
 
@@ -259,7 +260,7 @@ describe("program runs", () => {
 						"SELECT run_id, problem FROM program_run_alerts ORDER BY run_id",
 					)
 					.all();
-			db.exec("CREATE TABLE conversations (id TEXT PRIMARY KEY, program_run_id INTEGER)");
+			db.exec("CREATE TABLE conversations (id TEXT PRIMARY KEY, program_run_id INTEGER, program_home TEXT)");
 			db.run("INSERT INTO conversations (id) VALUES ('app/run-chat')");
 			const id = runs.start(7, SCHEDULED, STARTED);
 			runs.attachConversation(id, "app/run-chat");

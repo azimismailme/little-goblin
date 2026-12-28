@@ -6,7 +6,8 @@ import { openPrograms } from "./programs.ts";
 import { openSources } from "./sources.ts";
 import { openStore } from "./conversation.ts";
 import type { Config } from "./config-schema.ts";
-import { tmpDb, useHome } from "./testkit.ts";
+import { openAppPush } from "./app-push.ts";
+import { tmpDb, useHome, waitUntil } from "./testkit.ts";
 
 const config = {
 	providers: {},
@@ -38,16 +39,14 @@ function rig() {
 	);
 	const emitted: string[] = [];
 	const pushed: { conversationId: string; key: string }[] = [];
-	const deliver = () => deliverProgramAlerts({
+	const deliver = (publicUrl?: string) => deliverProgramAlerts({
 		store,
 		sources,
-		config: () => config,
+		config: () => ({ ...config, ...(publicUrl === undefined ? {} : { publicUrl }) }),
 		emitHistory: (id) => emitted.push(id),
 		push: {
-			notifyNotice: (id, notice) => {
-				pushed.push({ conversationId: id, key: notice.key });
-				return Promise.resolve();
-			},
+			oweNotice: (id, notice) => void pushed.push({ conversationId: id, key: notice.key }),
+			sendOwedNotices: () => Promise.resolve(),
 		},
 	});
 	function finishRun(reply: string, at = new Date()) {
@@ -113,6 +112,40 @@ function rig() {
 		texts,
 	};
 }
+
+test("an alert whose push the process did not live to send rings at the next start", async () => {
+	const r = rig();
+	const sent: string[] = [];
+	const start = () => openAppPush(r.store.db, {
+		auth: { has: () => true, resolve: () => Promise.resolve(JSON.stringify({ publicKey: "public", privateKey: "private" })) },
+		store: r.store,
+		subject: () => "mailto:goblin@example.test",
+		send: async (_subscription, payload) => {
+			sent.push(payload);
+			return { statusCode: 201, body: "", headers: {} };
+		},
+	});
+	const deliver = (push: ReturnType<typeof start>) =>
+		deliverProgramAlerts({ store: r.store, sources: r.sources, config: () => config, emitHistory: () => {}, push });
+	const first = start();
+	await first.register({ endpoint: "https://push.example.test/device", keys: { p256dh: "p", auth: "a" } }, null);
+	const chat = r.sideChat("own");
+	const { id } = r.freshRun(r.createProgram(chat.id).id, { status: "turn_failed" });
+	first.stop();
+	deliver(first);
+	expect(r.texts(chat.id)).toHaveLength(1);
+	expect(sent).toEqual([]);
+
+	const next = start();
+	deliver(next);
+	await waitUntil(() => sent.length === 1, "the push went out");
+	deliver(next);
+	await next.sendOwedNotices();
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toContain(`program-run:${id}`);
+	expect(r.texts(chat.id)).toHaveLength(1);
+	next.stop();
+});
 
 describe("a notice about a program, posted outside any run", () => {
 	const post = (r: ReturnType<typeof rig>, programId: number) =>
@@ -313,6 +346,70 @@ describe("program alert destination", () => {
 		expect(texts[0]).toContain("Bot news");
 		expect(texts[1]).toContain("failed during execution");
 		expect(r.texts(r.bot.mainConversationId)).toEqual([]);
+	});
+
+	test("a private bot's program says only that it has news, with a link to the run", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		r.store.setMeta(r.bot.mainConversationId, { memoryExcluded: true });
+		const program = r.createProgram(r.bot.mainConversationId, "secret job");
+		const { id } = r.freshRun(program.id, { outcome: "done", message: "Zanzibar is ready" });
+		r.deliver("https://g.example");
+		expect(r.texts(roll.id)).toEqual([
+			`Program #${program.id} has news.\n\n[Open the run's chat](https://g.example/app/c/run-${id})`,
+		]);
+		expect(r.store.searchHistory("zanzibar", 10)).toEqual([]);
+		expect(r.pushed).toEqual([{ conversationId: roll.id, key: `program-run:${id}` }]);
+	});
+
+	test.each(["blocked", "needs_operator"] as const)("a private bot's %s run keeps its message out too", (outcome) => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		r.store.setMeta(r.bot.mainConversationId, { memoryExcluded: true });
+		const program = r.createProgram(r.bot.mainConversationId);
+		r.freshRun(program.id, { outcome, message: "Zanzibar is ready" });
+		r.deliver();
+		expect(r.texts(roll.id)).toHaveLength(1);
+		expect(r.texts(roll.id)[0]).toContain(`Program #${program.id} `);
+		expect(r.texts(roll.id)[0]).not.toContain("Zanzibar");
+	});
+
+	test("a run chat turned private by itself keeps its message out of the main chat", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const program = r.createProgram(r.bot.mainConversationId);
+		const { runChat } = r.freshRun(program.id, { outcome: "done", message: "Zanzibar is ready" });
+		r.store.setMeta(runChat.id, { memoryExcluded: true });
+		r.deliver();
+		expect(r.texts(roll.id)[0]).toContain("has news.");
+		expect(r.texts(roll.id)[0]).not.toContain("Zanzibar");
+	});
+
+	test("a private run chat deleted before its notice keeps its message out of the main chat", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const program = r.createProgram(r.bot.mainConversationId);
+		const { runChat } = r.freshRun(program.id, { outcome: "done", message: "Zanzibar is ready" });
+		r.store.setMeta(runChat.id, { memoryExcluded: true });
+		r.store.deleteConversation(runChat.id);
+		r.deliver();
+		expect(r.texts(roll.id)).toHaveLength(1);
+		expect(r.texts(roll.id)[0]).toContain("has news.");
+		expect(r.texts(roll.id)[0]).not.toContain("Zanzibar");
+	});
+
+	test("a private side chat still gets its own program's message", () => {
+		const r = rig();
+		const side = r.sideChat("side");
+		const roll = r.store.rollApp(config);
+		r.store.setMeta(side.id, { memoryExcluded: true });
+		const program = r.createProgram(side.id);
+		const { runChat } = r.freshRun(program.id, { outcome: "done", message: "Zanzibar is ready" });
+		r.store.setMeta(runChat.id, { memoryExcluded: true });
+		r.deliver();
+		expect(r.texts(side.id)[0]).toContain("Zanzibar is ready");
+		expect(r.texts(roll.id)).toEqual([]);
+		expect(r.store.searchHistory("zanzibar", 10)).toEqual([]);
 	});
 
 	test("two side-chat programs delivered together emit and ring each chat", () => {

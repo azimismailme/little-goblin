@@ -7,25 +7,31 @@ import type { ConversationStore } from "./conversation.ts";
 import { channelOf } from "./conversation-address.ts";
 import type { ConversationAddress } from "./conversation-address.ts";
 import { paths } from "./home-layout.ts";
-import { userMessage, type Runtime } from "./runtime.ts";
+import { userMessage } from "./runtime.ts";
+import type { Runtime } from "./runtime.ts";
 import type { TurnSink } from "./turn/sink.ts";
-import { isRollingChat, routeDm, type RollDeps } from "./rolling.ts";
-import { appConversationOf, telegramAddressOf, type ConversationTarget } from "./targets.ts";
+import { isRollingChat, routeDm } from "./rolling.ts";
+import type { RollDeps } from "./rolling.ts";
+import { appConversationOf, telegramAddressOf } from "./targets.ts";
+import type { ConversationTarget } from "./targets.ts";
 import { log } from "./log.ts";
 import { HANDOVER_WORK_PART } from "./handover-message.ts";
 import { appMediaSink } from "./app-media.ts";
+import type { SelfWakes } from "./self-wakes.ts";
 
 export interface WakeDeps {
 	store: ConversationStore;
 	runtime: Runtime;
 	// Telegram delivery exists only while that channel is enabled. Its
 	// absence is a refused wake, never a turn without an output door.
-	delivery?(conv: Conversation): TurnSink;
+	delivery?: (conv: Conversation) => TurnSink;
 	markRoll?(chatId: number, conversationId: string): Promise<void>;
 	// Wakes use synchronous routeDm: it honors the live gap but skips intake's follow-up check.
 	roll: RollDeps;
 	// App turns need a headless sink; they have no Telegram delivery address.
 	bell(conv: Conversation): TurnSink;
+	selfWakes?: SelfWakes;
+	land?(conv: Conversation, message: Message): number | null;
 }
 
 export interface WakeAddress {
@@ -45,6 +51,16 @@ export function sinkFor(
 	return deps.bell(conv);
 }
 
+function submitLanded(runtime: Runtime, conv: Conversation, message: Message, sink: TurnSink, seq: number): void {
+	try {
+		if (!runtime.submitPersisted(conv, message, sink, seq)) {
+			log.warn("landed input waits for the next start — runtime closed", { conversation: conv.id, seq });
+		}
+	} catch (err) {
+		log.error("landed input submit failed — the wake dispatcher retries it", err, { conversation: conv.id, seq });
+	}
+}
+
 function submitWake(
 	deps: WakeDeps,
 	conv: Conversation,
@@ -56,6 +72,11 @@ function submitWake(
 ): boolean {
 	try {
 		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
+		if (deps.land !== undefined) {
+			const seq = deps.land(conv, message);
+			if (seq !== null) submitLanded(deps.runtime, conv, message, sink, seq);
+			return true;
+		}
 		const admitted = deps.runtime.submit(conv, message, sink);
 		if (!admitted) {
 			log.warn(closedMessage, { conversation: conv.id });
@@ -77,7 +98,7 @@ export function wake(
 	deps: WakeDeps,
 	address: WakeAddress,
 	text: string,
-	opts?: { dmTrigger?: "fire" | "current"; origin?: string; markOrigins?: readonly string[] },
+	opts?: { dmTrigger?: "fire" | "current"; origin?: string; markOrigins?: readonly string[]; admit?: (conversationId: string) => boolean },
 ): boolean {
 	const delivery = deps.delivery;
 	if (delivery === undefined) {
@@ -102,6 +123,7 @@ export function wake(
 				: { kind: "topic", chatId: address.chatId, threadId: address.threadId };
 		conv = deps.store.resolve(addr, paths.workspace());
 	}
+	if (opts?.admit?.(conv.id) === false) return false;
 	const origin = opts?.origin ?? "wake";
 	const markOrigins = opts?.markOrigins ?? [origin];
 	const sink = delivery(conv);
@@ -119,6 +141,7 @@ export function wakeApp(
 	kind?: "program",
 	origin = "wake",
 	markOrigins: readonly string[] = [origin],
+	admit?: (conversationId: string) => boolean,
 ): boolean {
 	if (!deps.runtime.accepting()) return false;
 	const destination = deps.store.appRollDestination(conversationId);
@@ -136,6 +159,7 @@ export function wakeApp(
 		});
 		return true;
 	}
+	if (admit?.(conv.id) === false) return false;
 	const sink = deps.bell(conv);
 	const message = userMessage([{ type: "text", text }]);
 	message.metadata = { goblinOrigin: kind ?? origin };

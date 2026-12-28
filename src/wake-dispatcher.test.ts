@@ -18,7 +18,7 @@ import { Runtime, type RuntimeDeps, userMessage } from "./runtime.ts";
 
 import type { TurnToolMaker } from "./turn/tool-authority.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
-import { deferred, HeadlessSink, RecordingSink, sleep, tmpDb, waitUntil } from "./testkit.ts";
+import { deferred, fakeTimers, HeadlessSink, RecordingSink, tmpDb, waitUntil } from "./testkit.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
 import type { ScriptedModel } from "./testkit/turn-script.ts";
@@ -1008,14 +1008,16 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		expect(calls).toBe(1);
 		now += 200;
 		const pumps = spyOn(d, "pump");
+		using clock = fakeTimers();
 		const stop = d.startTicker(5);
 		try {
-			await waitUntil(() => calls === 2, "the ticker pumps the opened backoff gate");
+			await clock.advance(5);
+			expect(calls).toBe(2);
 		} finally {
 			stop();
 		}
 		const seen = pumps.mock.calls.length;
-		await sleep(30);
+		await clock.advance(5, 5);
 		expect(pumps.mock.calls.length).toBe(seen);
 		store.close();
 	});
@@ -1211,7 +1213,9 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		// The pump admits the wake's own event — an id-only dedup would
 		// have suppressed it behind the impostor's admission.
 		r.dispatcher.pump();
-		expect(r.runtime.isAdmitted(r.conv.id, claimed.messageId, claimed.historySeq!)).toBe(true);
+		const moved = r.wakes.get(claimed.wakeId)!;
+		expect(moved.historySeq!).toBeGreaterThan(claimed.historySeq!);
+		expect(r.runtime.isAdmitted(r.conv.id, moved.messageId, moved.historySeq!)).toBe(true);
 		laneHeld.resolve();
 		await r.runtime.shutdown();
 		r.store.close();

@@ -1,5 +1,6 @@
 
 export interface RunOwnershipHooks {
+	waitingSeqs?(conversationId: string): readonly number[];
 	begin(event: {
 		runId: string;
 		conversationId: string;

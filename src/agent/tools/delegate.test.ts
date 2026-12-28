@@ -95,6 +95,7 @@ function harness(startError?: { code: string; message: string }): Harness {
 	const pinned: string[] = [];
 	const deps: DelegateToolDeps = {
 		lifecycle,
+		owns: () => true,
 		config: {
 			harnesses: {
 				codex: { kind: "codex", args: ["--sandbox", "workspace-write"] },
@@ -838,6 +839,7 @@ describe("delegate tool", () => {
 			lifecycle: {
 				launch: () => Promise.reject(new Error("launch exploded")),
 			} as unknown as DelegationLifecycle,
+			owns: () => true,
 			config: { harnesses: { codex: { kind: "codex" } } },
 			pin: () => ({
 				address: { chatId: 0, threadId: null },
@@ -859,6 +861,7 @@ describe("delegate tool", () => {
 			lifecycle: {
 				launch: () => Promise.reject(new Error("launch exploded")),
 			} as unknown as DelegationLifecycle,
+			owns: () => true,
 			config: { harnesses: { codex: { kind: "codex" } } },
 			pin: () => ({
 				address: { chatId: 0, threadId: null },

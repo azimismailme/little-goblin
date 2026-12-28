@@ -197,7 +197,9 @@ message]` (`[replying to a message]` when there is none) so the marker
 is never absent (2026-11-13). A `forward_origin` on the incoming message
 prefixes its text with `[Forwarded from <name> at <date>]`, the date in
 the operator's zone with its offset — the model sees provenance, not
-unattributed words.
+unattributed words. Forwarded or quoted text can also
+[mark the chat](decisions/rule-of-two.md#what-counts) as having read outside
+content (#1350).
 (3) past the gap: with an assistant reply on record, the follow-up check decides (follow-up →
 current, new subject → fresh); with none, join. (4) no current conversation
 → fresh, no check. A fresh conversation starts empty; memory and

@@ -732,6 +732,18 @@ describe("tailLog", () => {
 		expect(res.matched).toBe(2);
 	});
 
+	test("the tail continues into rotated files until its window is full", () => {
+		const f = writeLog([JSON.stringify({ ts: "t3", level: "info", msg: "newest" })]);
+		writeFileSync(`${f}.1`, `${JSON.stringify({ ts: "t2", level: "info", msg: "middle" })}\n`);
+		writeFileSync(`${f}.2`, `${JSON.stringify({ ts: "t1", level: "info", msg: "oldest" })}\n`);
+		const all = tailLog(f, { limit: 10 });
+		expect(all.lines.map((l) => l.msg)).toEqual(["oldest", "middle", "newest"]);
+		expect(all.truncated).toBe(false);
+		const cut = tailLog(f, { limit: 10, windowBytes: 60 });
+		expect(cut.lines.map((l) => l.msg)).toEqual(["newest"]);
+		expect(cut.truncated).toBe(true);
+	});
+
 	test("level and substring filters apply to the raw line", () => {
 		const f = writeLog([
 			JSON.stringify({ ts: "t1", level: "info", msg: "send ok", conversation: "dm:1" }),

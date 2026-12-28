@@ -24,6 +24,7 @@ import { openTurnJournal } from "./turn-journal.ts";
 import type { Config } from "./config-schema.ts";
 import { openPublicGrantWriter, openSources } from "./sources.ts";
 import type { Message } from "./message.ts";
+import { LOOP_DETECT_CUT } from "./loop-detect.ts";
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "./message-context.ts";
 
 const adapters = [sdkScript, claudeScript] as const;
@@ -327,6 +328,26 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.recorded).toHaveLength(2);
 	});
 
+	test.skipIf(make === claudeScript).each(["short", "longer than the cap"] as const)("a child cut by the loop detector is done, and its %s result says it was cut", async (size) => {
+		const r = rig({
+			makeTools: () => ({
+				read_file: defineTool({ description: "read", input: z.object({}), execute: () => "same" }),
+			}),
+		});
+		const call: ScriptCall = { kind: "reply", parts: [{ type: "tool-call", toolName: "read_file", input: {} }] };
+		const half = `HALF DONE${size === "short" ? "" : "x".repeat(20 * 1024)}`;
+		r.queue.push([...Array.from({ length: LOOP_DETECT_CUT }, () => call), ...reply(half)]);
+		const { child } = await spawn(r, "loop");
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("done");
+		expect(settlement.result).toMatch(/^\[Goblin's loop detector cut this subagent[^\n]*\]\n\nHALF DONE/);
+		expect(r.recorded).toHaveLength(1);
+		expect(r.recorded[0]!.text).toContain("[agent: general · done]");
+		expect(r.recorded[0]!.text.split("loop detector cut this subagent")).toHaveLength(2);
+		expect(r.recorded[0]!.text).toContain("HALF DONE");
+		await r.runtime.shutdown();
+	});
+
 	test("a capped child result never cuts an emoji in half", async () => {
 		const r = rig();
 		r.queue.push(reply(`${"a".repeat(16 * 1024 - 1)}\u{1F600}${"b".repeat(10)}`));
@@ -620,6 +641,24 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		});
 		expect(r.engine.get(child.conversationId)!.status).toBe("failed");
 		expect(r.store.history(child.conversationId)).toEqual([]);
+	});
+
+	test("a child whose row vanishes during its desktop claim is reported as stopped", async () => {
+		const fake = fakeDesktops();
+		const r = rig({ desktops: fake.desktops });
+		fake.desktops.claim = async () => {
+			r.store.db.run("DELETE FROM agent_children");
+			throw new BoundaryError("podman", "transient", "daemon unavailable");
+		};
+		const { child, queued } = await r.engine.spawn({
+			parent: r.parent,
+			type: COMPUTER_AGENT_TYPE,
+			task: "inspect the desktop",
+			tools: ["inspect", "act"],
+			desktop: "desk",
+		});
+		expect(child.status).toBe("stopped");
+		expect(queued).toBe(false);
 	});
 
 	test("a transient desktop claim keeps the computer run alive", async () => {

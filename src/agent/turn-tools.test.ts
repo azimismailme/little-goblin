@@ -49,6 +49,8 @@ import { deferred, HeadlessSink, openTestSources, openTestStore, tmpDir, useHome
 import { makeWakeDispatcher, type WakeDispatcher } from "../wake-dispatcher.ts";
 import { makeTurnTools, screenshotCapable, type TurnToolsDeps } from "./turn-tools.ts";
 import type { DelegateToolDeps } from "./tools/delegate.ts";
+import type { DelegationLifecycle } from "../delegation-lifecycle.ts";
+import { openDelegations } from "../delegations.ts";
 import {
 	_primeModelsDevForTest,
 	_resetModelsDevForTest,
@@ -138,6 +140,7 @@ describe("hosted web_search remains unmounted", () => {
 			memory?: TurnToolsDeps["memory"];
 			childAllow?: string[];
 			requestApproval?: ProgramApproval["requestApproval"];
+			delegate?: Omit<DelegateToolDeps, "owns">;
 		},
 	) => {
 		const selectedStore = options?.store ?? {
@@ -163,7 +166,7 @@ describe("hosted web_search remains unmounted", () => {
 			...(options?.publicLookup === undefined ? {} : { publicLookup: options.publicLookup }),
 			memory: options?.memory ?? null,
 			transcribe: async () => null,
-			delegateDeps: () => undefined,
+			delegateDeps: () => options?.delegate,
 			t3: fakeT3(() => []).t3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
@@ -757,6 +760,28 @@ describe("hosted web_search remains unmounted", () => {
 		store.close();
 	});
 
+	test("a reminder made in a marked program run keeps the run's mark, not its chat's", async () => {
+		useHome("goblin-run-reminder-mark-");
+		const { store, dbPath } = openTestStore("goblin-run-reminder-mark-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const programChat = store.resolve(appAddress("program-chat"), "/tmp");
+		const program = programs.create({ name: "Prices", charter: "look", cron: "0 9 * * *", address: { target: programChat.id } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("hidden-run"), "/tmp");
+		programs.runs.attachConversation(run, hidden.id);
+		openSources(store.db).markConversation(hidden.id, ["web:example.com"]);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5" };
+		const watch = rigTools(cfgFor("off"), fresh, null, undefined, { store, scheduled: { programs, watches, reminders } })(fresh).watch;
+		if (watch === undefined || isHosted(watch)) throw new Error("watch tool missing");
+		await watch.execute({ action: "add", cron: "0 8 * * *", reason: "Check the price" }, { toolCallId: "repeating" });
+		expect(reminders.active()).toMatchObject([{ conversationId: programChat.id, outsideOrigins: ["web:example.com"] }]);
+		programs.close();
+		store.close();
+	});
+
 	test("a bot's fresh program run does not see or cancel Little Goblin's reminders", async () => {
 		useHome("goblin-bot-run-reminders-");
 		const { store, dbPath } = openTestStore("goblin-bot-run-reminders-");
@@ -828,8 +853,70 @@ describe("hosted web_search remains unmounted", () => {
 			programs.close();
 			store.close();
 		};
-		return { store, programs, clock, roll, gardener, clerk, sideChat, program, toolOf, close };
+		return { store, dbPath, programs, clock, roll, gardener, clerk, sideChat, program, toolOf, close };
 	};
+
+	test.each(["main chat", "side chat"])("a bot's %s reaches only that bot's delegations", async (kind) => {
+		const r = programOwnersRig();
+		const delegations = openDelegations(r.dbPath);
+		const touched: string[] = [];
+		const found = (id: number) => delegations.get(id)!;
+		const lifecycle = {
+			list: () => delegations.list(),
+			reportPath: (id: number) => `/reports/${id}`,
+			read: async (id: number) => { touched.push(`read ${id}`); return { kind: "screen", delegation: found(id), screen: "s" }; },
+			send: async (id: number) => { touched.push(`send ${id}`); return { kind: "sent", delegation: found(id) }; },
+			answer: async (id: number) => { touched.push(`answer ${id}`); return { kind: "sent", delegation: found(id) }; },
+			stop: async (id: number) => { touched.push(`stop ${id}`); return { kind: "stopped", delegation: found(id), notes: [] }; },
+		} as unknown as DelegationLifecycle;
+		const start = (name: string, appConversation?: string) => delegations.create({
+			name, harness: "codex", cwd: "/tmp", task: name, address: { chatId: appConversation === undefined ? 42 : 0, threadId: null },
+			...(appConversation === undefined ? {} : { appConversation }),
+		}).id;
+		const side = r.sideChat("gardener-side", r.gardener.id);
+		const own = [start("Water", r.gardener.mainConversationId), start("Prune", side)];
+		const others = [
+			start("Post", r.clerk.mainConversationId),
+			start("File", r.sideChat("clerk-side", r.clerk.id)),
+			start("Clinic", r.roll.id),
+			start("Telegram"),
+		];
+		const callAs = (id: string) => {
+			const chat = { ...r.store.get(id)!, model: "zai/glm-5" };
+			const tool = rigTools(cfgFor("off"), chat, null, undefined, {
+				store: r.store,
+				delegate: { lifecycle, config: { harnesses: { codex: { kind: "codex" } } }, pin: () => ({ address: { chatId: 0, threadId: null } }), workspaceDir: "/tmp" },
+			})(chat).delegate;
+			if (tool === undefined || isHosted(tool)) throw new Error("delegate tool missing");
+			return (input: JSONObject) => tool.execute(input, { toolCallId: "delegate" });
+		};
+		const listed = async (call: ReturnType<typeof callAs>) =>
+			z.object({ delegations: z.array(z.object({ id: z.number() })) }).parse(await call({ action: "list" })).delegations.map(({ id }) => id);
+		const inputs = (id: number): JSONObject[] => [
+			{ action: "read", id },
+			{ action: "send", id, text: "go" },
+			{ action: "answer", id, key: "y" },
+			{ action: "stop", id },
+		];
+
+		const bot = callAs(kind === "main chat" ? r.gardener.mainConversationId : side);
+		expect(await listed(bot)).toEqual(own);
+		for (const id of [...others, 987_654]) {
+			for (const input of inputs(id)) expect(await bot(input)).toEqual({ error: `no delegation ${id}` });
+		}
+		expect(touched).toEqual([]);
+		for (const id of own) for (const input of inputs(id)) expect(await bot(input)).not.toHaveProperty("error");
+		expect(touched).toHaveLength(8);
+
+		const goblin = callAs(r.roll.id);
+		expect(await listed(goblin)).toEqual([...own, ...others]);
+		for (const id of [...own, ...others]) for (const input of inputs(id)) expect(await goblin(input)).not.toHaveProperty("error");
+
+		r.store.deleteConversation(side);
+		if (kind === "side chat") expect(await listed(bot)).toEqual([own[0]!]);
+		delegations.close();
+		r.close();
+	});
 
 	const programIds = z.object({
 		programs: z.array(z.object({ id: z.number() })),

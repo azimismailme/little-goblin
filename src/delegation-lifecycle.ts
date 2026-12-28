@@ -3,12 +3,10 @@
 // (notice bodies + delivery), delegation-actions.ts (the six verbs),
 // delegation-watcher.ts (the scan lifecycle).
 
-import {
-	type Delegation,
-	type DelegationsStore,
-	openDelegations,
-} from "./delegations.ts";
-import { makeHcDelegation, type HcDelegation } from "./hc-delegation.ts";
+import { openDelegations } from "./delegations.ts";
+import type { Delegation, DelegationsStore } from "./delegations.ts";
+import { makeHcDelegation } from "./hc-delegation.ts";
+import type { HcDelegation } from "./hc-delegation.ts";
 import { makeHc, hcSessionForHome } from "./hc.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { paths } from "./home-layout.ts";
@@ -16,15 +14,16 @@ import type { ConfigRef } from "./config.ts";
 import type { DelegationConfig } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { DelegateToolDeps, DelegationPin } from "./agent/tools/delegate.ts";
-import { wake, wakeApp, type WakeDeps } from "./wake.ts";
+import { wake, wakeApp } from "./wake.ts";
+import type { WakeDeps } from "./wake.ts";
 
 export interface DelegationLifecycleDeps {
 	delegations: DelegationsStore;
 	hc: HcDelegation;
 	delegationsDir: string;
 	// True means the notice landed; false is retried by the watcher.
-	wake(address: { chatId: number; threadId: number | null }, text: string, origin?: string): boolean;
-	wakeApp(conversationId: string, text: string, origin?: string): boolean;
+	wake(address: { chatId: number; threadId: number | null }, text: string, origin?: string, self?: boolean): boolean | "held";
+	wakeApp(conversationId: string, text: string, origin?: string, self?: boolean): boolean | "held";
 	homeDir: string;
 }
 
@@ -132,7 +131,7 @@ export function makeDelegateDeps(deps: {
 	configRef: ConfigRef;
 	lifecycle: DelegationLifecycle | null;
 	pin(conv: Conversation, name: string): DelegationPin;
-}): (conv: Conversation, workdir: string) => DelegateToolDeps | undefined {
+}): (conv: Conversation, workdir: string) => Omit<DelegateToolDeps, "owns"> | undefined {
 	return (conv, workdir) => {
 		if (
 			deps.lifecycle === null ||
@@ -153,10 +152,22 @@ export function makeDelegateDeps(deps: {
 }
 
 export function delegationWake(deps: WakeDeps): Pick<DelegationLifecycleDeps, "wake" | "wakeApp"> {
+	const heldOr = (send: (admit: (conversationId: string) => boolean) => boolean): boolean | "held" => {
+		let held = false;
+		const landed = send((conversationId) => {
+			held = deps.selfWakes?.take(conversationId, () => true).woke === false;
+			return !held;
+		});
+		return held ? "held" : landed;
+	};
 	return {
-		wake: (address, text, origin) =>
-			wake(deps, address, text, { dmTrigger: "current", origin: origin ?? "delegation" }),
-		wakeApp: (conversationId, text, origin) =>
-			wakeApp(deps, conversationId, text, undefined, origin ?? "delegation"),
+		wake: (address, text, origin, self) =>
+			heldOr((admit) =>
+				wake(deps, address, text, { dmTrigger: "current", origin: origin ?? "delegation", ...(self === true ? { admit } : {}) }),
+			),
+		wakeApp: (conversationId, text, origin, self) =>
+			heldOr((admit) =>
+				wakeApp(deps, conversationId, text, undefined, origin ?? "delegation", undefined, self === true ? admit : undefined),
+			),
 	};
 }

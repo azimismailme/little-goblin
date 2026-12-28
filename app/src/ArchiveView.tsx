@@ -80,7 +80,7 @@ export function ArchiveView({
 
 	return (
 		<div className="ops archivepage" tabIndex={-1} ref={region}>
-			<h2 className="ops-h2">
+			<h2 className="ops-h2 phone-title">
 				Archive {loaded && <span className="count">{rows.length}</span>}
 			</h2>
 			{rows.length > 0 && (

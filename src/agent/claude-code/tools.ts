@@ -14,7 +14,7 @@ import { log } from "../../log.ts";
 import { stableStringify } from "../../loop-detect.ts";
 import { inputJsonSchema, isDeclared, isHosted } from '../../tool.ts';
 import type { Tools, ToolOutput } from '../../tool.ts';
-import { toolLogArgument } from "../tool-policy.ts";
+import { rejectedCallLogError, toolLogArgument } from "../tool-policy.ts";
 import { isObject } from "../../narrow.ts";
 
 export const MCP_SERVER_NAME = "goblin";
@@ -54,6 +54,7 @@ export interface ToolBridge {
 	allowedTools(): string[];
 	/** Result adoption: the best unconsumed completed result for this tool call. */
 	adoptResult(name: string, input: unknown): BridgeResult | null;
+	running(): boolean;
 	/** Every bridged tool name — the surface the model actually sees. */
 	toolNames(): string[];
 	/**
@@ -186,6 +187,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 	const names: string[] = [];
 	const bridgeId = randomUUID().slice(0, 8);
 	let callSeq = 0;
+	let runningCalls = 0;
 
 	for (const [name, t] of Object.entries(tools)) {
 		if (isHosted(t) || !isDeclared(t)) continue;
@@ -215,7 +217,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 					conversation: convId,
 					tool: name,
 					arg: toolLogArgument(name, input),
-					error: errorText.slice(0, 300),
+					error: rejectedCallLogError(name, input, errorText),
 				});
 				record.error = errorText;
 				record.done = true;
@@ -252,9 +254,14 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 			}
 		};
 		handlers.set(name, async (input, extra) => {
-			const settled = await settle(input, extra);
-			await afterCall?.();
-			return settled;
+			runningCalls += 1;
+			try {
+				const settled = await settle(input, extra);
+				await afterCall?.();
+				return settled;
+			} finally {
+				runningCalls -= 1;
+			}
 		});
 	}
 	const definitions: Array<ReturnType<typeof sdkTool>> = [];
@@ -282,6 +289,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 		server: () => server,
 		allowedTools: () => [`mcp__${MCP_SERVER_NAME}`],
 		toolNames: () => names,
+		running: () => runningCalls > 0,
 		invoke: async (name, input, extra) => {
 			const handler = handlers.get(name);
 			if (handler === undefined) {

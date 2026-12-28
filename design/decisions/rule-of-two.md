@@ -124,7 +124,12 @@ file, image, transcript, memory entry or old chat is not trusted just
 because Goblin saved it. Carry source labels across caches, attachments,
 summaries and notifications. If code cannot prove a source is trusted,
 treat it as untrusted. The operator's own text is not untrusted by default;
-text they quote or forward is not thereby an instruction. Deriving that
+text they quote or forward is not thereby an instruction. In Telegram, a
+forward or quote marks the chat when its author is not an operator or Goblin
+itself; the operator's own words around it stay theirs (operator, 2026-12-27,
+#1350). A reply to a message in another chat marks the chat even without a
+quote: Goblin names the sender or channel to the model, and a stranger chose
+that name. Deriving that
 distinction from arbitrary pasted prose is not reliable; use source records
 where available and do not claim to detect every paste.
 
@@ -498,6 +503,14 @@ times.
   then runs the tool's own execute outside any model turn. An uncertain
   outcome is never retried. A follow-up note reports the outcome in the
   chat and gives no new authority.
+- **Stop reaches a running action** (operator, 2026-12-27). Stop in the
+  chat, or Stop on the card, sends the abort signal to the tool call. The
+  card's Stop leaves a running turn alone. The request ends as `stopped`,
+  and the card and the note say that some or all of the work may already
+  be done. It never runs again. A Stop before the tool starts expires the
+  request: nothing ran. The row keeps `uncertain` plus a reason, so an
+  older release can still read it. A shutdown does not stop the action;
+  the restart rule below covers it.
 - **Existing owners stay.** Mail, program, bot and skill approvals keep
   their own cards; the gate files no second request for them.
 - **Survives restart.** Pending requests reload. A request found

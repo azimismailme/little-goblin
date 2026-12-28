@@ -474,7 +474,7 @@ $GOBLIN_HOME/
 │   └── attachments/        # incoming files
 └── state/
     ├── goblin.sqlite       # durable conversations/history and local state
-    └── goblin.log          # durable structured log
+    └── goblin.log          # durable structured log; old ones are goblin.log.1 to .4
 ```
 
 From the workspace, `../doctor` targets `scripts/doctor`, which delegates to

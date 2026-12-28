@@ -10,7 +10,7 @@ import {
 import { AmbiguousSendError, type MailDraft } from "./mail.ts";
 import { openOutbox, OUTBOX_TTL_MS, type OutboxEntry, type OutboxStore } from "./mail-outbox.ts";
 import { APP_ACTOR } from "./targets.ts";
-import { sleep, tmpDb, waitUntil } from "./testkit.ts";
+import { fakeTimers, tmpDb, waitUntil } from "./testkit.ts";
 
 const row: OutboxEntry = {
 	id: 1,
@@ -49,6 +49,7 @@ describe("mail approval ticker", () => {
 			settle: async () => {},
 			strip: async () => {},
 		};
+		using clock = fakeTimers();
 		const approval = startMailApproval(
 			{
 				outbox,
@@ -59,13 +60,13 @@ describe("mail approval ticker", () => {
 			10,
 		);
 		try {
-			await waitUntil(() => sweeps >= 3, "initial sweep plus two ticks");
+			await clock.advance(10, 2);
+			expect(sweeps).toBe(3);
 		} finally {
 			await approval.stop();
 		}
-		const seen = sweeps;
-		await sleep(30);
-		expect(sweeps).toBe(seen);
+		await clock.advance(10, 5);
+		expect(sweeps).toBe(3);
 	});
 
 	test.each(["startup", "interval"])("%s sweep failures log with the ticker's label", async (phase) => {

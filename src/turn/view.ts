@@ -1,31 +1,23 @@
-import { convertToModelMessages, type ToolSet } from "ai";
+import { convertToModelMessages } from "ai";
+import type { ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
-import { toToolSet } from "./ai-sdk-tools.ts";
+import { storedResultTool, toToolSet, withStoredResults } from "./ai-sdk-tools.ts";
+import { textScreenshotResult } from "../tool-results.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
-import {
-	INLINE_ITEM_MAX_BYTES,
-	type MediaPosition,
-	materializeAttachments,
-} from "../agent/attachments.ts";
+import { INLINE_ITEM_MAX_BYTES, materializeAttachments } from "../agent/attachments.ts";
+import type { MediaPosition } from "../agent/attachments.ts";
 import { log } from "../log.ts";
+import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
-import {
-	messageText,
-	MISSING_MEMORY_SOURCE_ID,
-	type RecallContext,
-	withMemoryBlocks,
-} from "../memory/mod.ts";
+import { messageText, MISSING_MEMORY_SOURCE_ID, withMemoryBlocks } from "../memory/mod.ts";
+import type { RecallContext } from "../memory/mod.ts";
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "../message-context.ts";
 import { NOTE_PART, noteFence, notePartDataSchema, noteSourceBytes } from "../notes.ts";
 import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
 import { ASK_DISMISSALS_PART, askDismissalsDataSchema } from "../ask-dismissals.ts";
-import {
-	SKILL_PART,
-	isTempSkillRef,
-	skillPartDataSchema,
-	type SkillRef,
-} from "../skill-part.ts";
+import { SKILL_PART, isTempSkillRef, skillPartDataSchema } from "../skill-part.ts";
+import type { SkillRef } from "../skill-part.ts";
 import {
 	ADDITIONAL_TOOLS_PREFIX,
 	INCREMENTAL_TOOLS_NOTICE,
@@ -33,15 +25,10 @@ import {
 	foldDeclarations,
 	storedToolChanges,
 	toolRemovalNotice,
-	type ToolChange,
-	type ToolDeclaration,
 } from "../agent/tool-declarations.ts";
-import {
-	INSERTS_PART,
-	storedTurnInserts,
-	type TurnInsert,
-	type TurnInsertItem,
-} from "../agent/turn-inserts.ts";
+import type { ToolChange, ToolDeclaration } from "../agent/tool-declarations.ts";
+import { INSERTS_PART, storedTurnInserts } from "../agent/turn-inserts.ts";
+import type { TurnInsert, TurnInsertItem } from "../agent/turn-inserts.ts";
 import { compactionSummaryId, isMachineryMessage } from "../tags.ts";
 import {
 	HANDOVER_PART,
@@ -53,6 +40,7 @@ import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import { isBareInterruption } from "./unlanded-progress.ts";
 import { withdrawnBesideNotice } from "./withdrawn-input.ts";
 import type { SourceKind } from "../sources.ts";
+import { isObject } from "../narrow.ts";
 
 export interface ViewContext {
 	convId: string;
@@ -81,6 +69,7 @@ export interface ViewContext {
 	markUntrustedInput?: (origins: string[]) => void;
 	historyTrusted?: (conversationId: string, seq: number) => boolean;
 	summarySource?: { id: string; key: string; bytes: string };
+	rawToolResults?: ReadonlyMap<string, number>;
 }
 
 function admitModelInput(ctx: ViewContext, message: Message): void {
@@ -237,10 +226,11 @@ function askDismissalsAsText(ctx: ViewContext, m: Message): Message {
 		...m,
 		parts: m.parts.map((p) => {
 			if (p.type !== ASK_DISMISSALS_PART) return p;
-			const parsed = askDismissalsDataSchema.safeParse((p as { data?: unknown }).data);
+			const data: unknown = "data" in p ? p.data : undefined;
+			const parsed = askDismissalsDataSchema.safeParse(data);
 			if (parsed.success) return { type: "text" as const, text: quote(parsed.data.text) };
-			if (typeof (p as { data?: unknown }).data === "string") {
-				return { type: "text" as const, text: quote((p as { data: string }).data) };
+			if (typeof data === "string") {
+				return { type: "text" as const, text: quote(data) };
 			}
 			return { type: "text" as const, text: "[ask dismissal notice could not be rendered]" };
 		}),
@@ -290,12 +280,33 @@ function dropForeignReasoning(
 	isPartial: boolean,
 ): { message: Message; dropped: number } {
 	if (isPartial || m.role !== "assistant") return { message: m, dropped: 0 };
-	const metadata = m.metadata as { model?: unknown } | undefined;
-	if (metadata?.model === ctx.modelRef) return { message: m, dropped: 0 };
+	const model = isObject(m.metadata) ? m.metadata.model : undefined;
+	if (model === ctx.modelRef) return { message: m, dropped: 0 };
 	const parts = m.parts.filter((p) => !REASONING_PART_TYPES.has(p.type));
 	const dropped = m.parts.length - parts.length;
 	if (dropped === 0) return { message: m, dropped: 0 };
 	return { message: { ...m, parts }, dropped };
+}
+
+function resultToolsFor(
+	ctx: ViewContext,
+	tools: ToolSet,
+	message: Message,
+	seq: number | null,
+	isPartial: boolean,
+): ToolSet {
+	const out = { ...tools };
+	if (ctx.tools.screenshot === undefined) {
+		const madeByModel = isObject(message.metadata) ? message.metadata.model : undefined;
+		const seesImages =
+			ctx.carries("image/png", "tool-result") &&
+			(isPartial || madeByModel === ctx.modelRef || ctx.modalities?.has("image") === true);
+		if (!seesImages) out.screenshot = storedResultTool(textScreenshotResult);
+	}
+	for (const [name, throughSeq] of ctx.rawToolResults ?? []) {
+		if (seq !== null && seq <= throughSeq) delete out[name];
+	}
+	return out;
 }
 
 interface SkillInvocation {
@@ -312,7 +323,7 @@ export function incompleteToolCallIds(m: Message): string[] {
 	const ids: string[] = [];
 	for (const p of m.parts) {
 		if (!p.type.startsWith("tool-")) continue;
-		const tool = p as { toolCallId?: unknown; state?: unknown; preliminary?: unknown };
+		const tool: Record<string, unknown> = p;
 		const kept =
 			tool.state === "approval-responded" ||
 			tool.state === "output-denied" ||
@@ -325,20 +336,24 @@ export function incompleteToolCallIds(m: Message): string[] {
 
 export async function buildModelView(
 	ctx: ViewContext,
-	options: {
+	view: {
 		entries: { seq: number; message: Message }[];
 		toolHistory?: { seq: number; message: Message }[];
 		prior: RecallContext[];
 		current: RecallContext | null;
 		partial: Message | null;
+		partialSeq?: number;
 		partialInsertLimit?: number;
 		summarySeq: number | null;
+		partialResumes?: boolean;
 		ownedSeqs?: readonly number[] | ReadonlySet<number>;
 		assertAuthority(): void;
 	},
 ): Promise<PromptMessage[]> {
-	const sdkTools = ctx.sdkTools ?? toToolSet(ctx.tools);
-	for (const entry of options.entries) {
+	const { entries, afterPartial } = inPromptOrder(view.entries, view.partial);
+	const options = { ...view, entries };
+	const resultTools = withStoredResults(ctx.sdkTools ?? toToolSet(ctx.tools), ctx.tools);
+	for (const entry of view.entries) {
 		if (ctx.historyTrusted?.(ctx.convId, entry.seq) === false) {
 			ctx.markUntrustedInput?.(["history:unknown"]);
 		}
@@ -361,10 +376,10 @@ export async function buildModelView(
 		options.current,
 		options.summarySeq,
 	);
-	if (options.partial !== null) baseView.push(options.partial);
+	if (options.partial !== null) baseView.push(options.partial, ...afterPartial.map(({ message }) => message));
 	const storedChanges = storedToolChanges(options.toolHistory ?? options.entries, ctx.convId);
 	const owned = new Set(options.ownedSeqs ?? []);
-	const seqByMessage = new Map(options.entries.map((e) => [e.message, e.seq]));
+	const seqByMessage = new Map(view.entries.map((e) => [e.message, e.seq]));
 	const partialStepCount =
 		options.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
 	const partialInsertLimit = options.partialInsertLimit ?? partialStepCount;
@@ -418,9 +433,15 @@ export async function buildModelView(
 		directText?: string;
 		dataOnly?: boolean;
 	}[] = [];
+	let resumedAt: number | null = null;
 	for (const message of baseView) {
 		const seq = seqByMessage.get(message) ?? null;
 		const isPartial = message === options.partial;
+		if (isPartial && options.partialResumes === true) resumedAt = slots.length;
+		if (isDisplayOnly(message)) {
+			admitModelInput(ctx, message);
+			continue;
+		}
 		if (
 			seq !== null &&
 			(replayedSeqs.has(seq) || suppressedSteerSeqs.has(seq)) &&
@@ -428,11 +449,11 @@ export async function buildModelView(
 			message.role === "user"
 		)
 			continue;
-		if (message.role !== "assistant" || !insertsByMessage.has(message.id)) {
+		const inserts = message.role === "assistant" ? insertsByMessage.get(message.id) : undefined;
+		if (inserts === undefined) {
 			slots.push({ message, seq, replayed: false, partial: isPartial });
 			continue;
 		}
-		const inserts = insertsByMessage.get(message.id)!;
 		const byPosition = new Map<number, TurnInsertItem[]>();
 		for (const insert of inserts) {
 			byPosition.set(insert.step, [...(byPosition.get(insert.step) ?? []), ...insert.items]);
@@ -493,11 +514,11 @@ export async function buildModelView(
 		}
 		emitAt(position);
 	}
-	const view = slots.map(({ message }) => message);
-	for (const message of view) admitModelInput(ctx, message);
+	const visible = slots.map(({ message }) => message);
+	for (const message of visible) admitModelInput(ctx, message);
 	const seqByIndex = slots.map(({ seq }) => seq);
 	const prepared = await materializeAttachments(
-		view.map((m) => inlineMentions(m)),
+		visible.map((m) => inlineMentions(m)),
 		ctx.modalities,
 		INLINE_ITEM_MAX_BYTES,
 		ctx.carries,
@@ -534,13 +555,18 @@ export async function buildModelView(
 		}
 		if (folded.size > 0) messages.push(toolMarker([...folded.values()]));
 	}
+	const pendingAfterHead = isToolsInput && !pendingRenderedAtHead ? (ctx.pendingToolChange ?? null) : null;
 	const partialId = options.partial?.id ?? null;
 	let foreignReasoningMessages = 0;
 	let foreignReasoningParts = 0;
 	for (const [i, m] of prepared.entries()) {
+		if (i === resumedAt && pendingAfterHead !== null) {
+			messages.push(...toolChangeMessages(pendingAfterHead, folded, unavailable));
+		}
 		const renderedStart = messages.length;
-		if (slots[i]?.directText !== undefined) {
-			const direct: PromptMessage = { role: "user", content: slots[i]!.directText! };
+		const directText = slots[i]?.directText;
+		if (directText !== undefined) {
+			const direct: PromptMessage = { role: "user", content: directText };
 			messages.push(direct);
 			unmergeable.add(direct);
 			continue;
@@ -578,6 +604,13 @@ export async function buildModelView(
 			foreignReasoningMessages += 1;
 			foreignReasoningParts += foreignReasoning;
 		}
+		const messageTools = resultToolsFor(
+			ctx,
+			resultTools,
+			originScoped,
+			entrySeq ?? (slots[i]?.partial === true ? (options.partialSeq ?? null) : null),
+			slots[i]?.partial === true && options.partialSeq === undefined,
+		);
 		const unfinished = incompleteToolCallIds(originScoped);
 		if (unfinished.length > 0 && m.id === partialId) {
 			log.info("recovery partial ends on an unfinished tool call — dropped from the model view", {
@@ -595,7 +628,7 @@ export async function buildModelView(
 		try {
 			messages.push(
 				...(await convertToModelMessages([originScoped], {
-					tools: sdkTools,
+					tools: messageTools,
 					ignoreIncompleteToolCalls: true,
 				})),
 			);
@@ -607,7 +640,7 @@ export async function buildModelView(
 			});
 			messages.push(
 				...(await convertToModelMessages([unconvertiblePlaceholder(originScoped)], {
-					tools: sdkTools,
+					tools: messageTools,
 					ignoreIncompleteToolCalls: true,
 				})),
 			);
@@ -619,13 +652,8 @@ export async function buildModelView(
 			for (const message of messages.slice(renderedStart)) unmergeable.add(message);
 		}
 	}
-	if (
-		isToolsInput &&
-		!pendingRenderedAtHead &&
-		ctx.pendingToolChange !== undefined &&
-		ctx.pendingToolChange !== null
-	) {
-		messages.push(...toolChangeMessages(ctx.pendingToolChange, folded, unavailable));
+	if (resumedAt === null && pendingAfterHead !== null) {
+		messages.push(...toolChangeMessages(pendingAfterHead, folded, unavailable));
 	}
 	if (foreignReasoningParts > 0) {
 		log.info("foreign reasoning dropped from the model view", {

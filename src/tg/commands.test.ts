@@ -5,6 +5,7 @@ import type { Api } from "grammy";
 import { type Config, memoryConfigSchema } from "../config-schema.ts";
 import { openStore } from "../conversation.ts";
 import { log } from "../log.ts";
+import { appAddress } from "../conversation-address.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
 import { startMemoryWorker } from "../memory/mod.ts";
 import { CompactionSummaryAuditError } from "../agent/compaction-summary.ts";
@@ -642,6 +643,24 @@ describe("memory commands", () => {
 			content: "Operator: hi\nGoblin: hello",
 			timestamp: new Date().toISOString(),
 			conversationId: conv.id,
+			sourceIds: ["u1", "a1"],
+		});
+		expect(handleCommand(deps, conv, "/memory off")).toBe(true);
+		expect(sent.at(-1)).toContain("1 queued cancelled");
+		expect(store.memoryQueue.next(client.target, Date.now())).toBeNull();
+		store.close();
+	});
+
+	test("/memory off purges the queued retention of the chat's older program runs", () => {
+		const { store, conv, sent, deps } = setupMemory();
+		const client = deps.memory!.client;
+		const run = store.resolve(appAddress("run"), "/w").id;
+		store.db.run("UPDATE conversations SET program_home = ? WHERE id = ?", [conv.id, run]);
+		store.memoryQueue.enqueue(client.target, {
+			id: `exchange/${run}/1/a`,
+			content: "Operator: hi\nGoblin: hello",
+			timestamp: new Date().toISOString(),
+			conversationId: run,
 			sourceIds: ["u1", "a1"],
 		});
 		expect(handleCommand(deps, conv, "/memory off")).toBe(true);

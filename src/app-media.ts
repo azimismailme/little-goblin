@@ -7,6 +7,7 @@ import type { OutgoingFile } from "./agent/tools/send.ts";
 import type { SentMediaMetadata } from "./http/app-wire.ts";
 import { log } from "./log.ts";
 import { FencedError } from "./runtime.ts";
+import { DISPLAY_ONLY } from "./turn/prompt-order.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { attachmentContentType } from "./stateview.ts";
 
@@ -37,7 +38,18 @@ export function composeTurnSinks(...sinks: TurnSink[]): TurnSink {
 			for (const s of sinks) s.setAuthorityCheck?.(check, anchorSeq, memoryExcluded, replyId);
 		},
 		async onDone(done: TurnDone) {
-			for (const s of sinks) await s.onDone(done);
+			const failures: unknown[] = [];
+			for (const s of sinks) {
+				try {
+					await s.onDone(done);
+				} catch (err) {
+					failures.push(err);
+				}
+			}
+			if (failures.length === 1) throw failures[0];
+			if (failures.length > 1) {
+				throw new AggregateError(failures, failures.map((err) => (err instanceof Error ? err.message : String(err))).join("; "));
+			}
 		},
 	};
 	const delivery = sinks.some((s) => s.delivery === "stream") ? "stream" : "headless";
@@ -139,7 +151,7 @@ export function appMediaSink(
 	) => {
 		let excluded = false;
 		const replyId = currentReplyId?.();
-		const metadata = toolCallId !== undefined && replyId !== undefined
+		const sentMedia = toolCallId !== undefined && replyId !== undefined
 			? { sentMedia: { replyId, toolCallId } } satisfies SentMediaMetadata
 			: undefined;
 		try {
@@ -150,7 +162,7 @@ export function appMediaSink(
 					{
 						id: `media-${randomUUID()}`,
 						role: "assistant",
-						...(metadata !== undefined ? { metadata } : {}),
+						metadata: { ...sentMedia, ...DISPLAY_ONLY },
 						parts:
 							caption === undefined || caption === ""
 								? [attachmentPart(ref)]
@@ -179,7 +191,7 @@ export function appMediaSink(
 			mediaType: ref.mediaType,
 			size: ref.size,
 			ownedInputExcluded: excluded,
-			...metadata?.sentMedia,
+			...sentMedia?.sentMedia,
 		});
 	};
 	return {

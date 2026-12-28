@@ -14,10 +14,6 @@
 // - No forced toolChoice cuts and no step budget. The loop
 //   detector still journals its state (context landings, completed
 //   calls) for resume parity, but this engine cannot cut.
-// - Rate-limit and auth failures fail loud with distinct text; overflow
-//   rides the existing recovery (compaction + fresh turn, no
-//   partial-resume — deps.partial is an API-lane continuation seam and
-//   is ignored here).
 //
 // Unverified until the live drift check (live.test.ts): real event
 // stream shapes, usage splits, rate-limit/overflow surface. Output usage
@@ -54,10 +50,12 @@ import type { WireMember } from '../../turn/live-wire.ts';
 import type { StreamDeps, SteerBatch } from '../../turn/stream.ts';
 import { serializeToolDefs } from '../../window-capture.ts';
 import type { WindowCapture } from '../../window-capture.ts';
+import { ENDED_EARLY } from '../filter-stream.ts';
 import { isContextOverflow, providerFailureMessage, ProviderError } from '../provider-errors.ts';
 import type { ProviderVerdict } from '../provider-errors.ts';
 import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings, stoppedByCaller } from '../providers.ts';
 import type { CacheRoute } from '../providers.ts';
+import { limitEventSilence, openSilenceLimit, SilentModelError } from "../model-silence.ts";
 import { claudeChildEnv } from "./auth.ts";
 import type { ClaudeStep } from "./mod.ts";
 import { promptText, safeJson, serializePrompt, serializeSteer } from "./prompt.ts";
@@ -143,7 +141,8 @@ export function finishReasonOf(stopReason: string | null, sawToolUse: boolean): 
 			return "stop";
 		case "tool_use":
 			return "tool-calls";
-		case "max_output_tokens":
+		case "max_tokens":
+		case "model_context_window_exceeded":
 			return "length";
 		case "refusal":
 			return "content-filter";
@@ -440,6 +439,7 @@ export async function driveClaude<M extends WireMember>(
 			step.uncapped === true,
 		);
 		engineState.callOpen = true;
+		engineState.resultFrame = null;
 		engineState.stepMarked = false;
 		engineState.callStart = run.parts.length;
 		engineState.callId = randomUUID();
@@ -780,7 +780,9 @@ export async function driveClaude<M extends WireMember>(
 	const steeredMessages: PromptMessage[] = [];
 	// Pushed to the CLI, not yet admitted by a `folded` acknowledgement.
 	const unacked = new Map<string, SteerBatch<M>>();
+	const silence = openSilenceLimit(deps.silenceMs);
 	const foldIntoQuery = async (): Promise<void> => {
+		silence.heard();
 		if (engineState.channel === null) return;
 		const batch = await claimSteerBatch(deps, sdkTools);
 		if (batch === null || batch.members.length === 0) return;
@@ -812,6 +814,14 @@ export async function driveClaude<M extends WireMember>(
 
 	const sessionPlan = deps.claudeSession;
 	const resumeSession = sessionPlan?.resume ?? null;
+	const joinedOnResume = deps.partial === null ? null : await claimSteerBatch(deps, sdkTools);
+	const withJoined = (messages: PromptMessage[]): PromptMessage[] =>
+		joinedOnResume === null ? messages : [...messages, ...joinedOnResume.messages];
+	if (joinedOnResume !== null && joinedOnResume.members.length > 0) {
+		admitSteers(deps, steers, recorder.stepCount, joinedOnResume);
+		engineState.sentMessages = withJoined(deps.messages);
+		engineState.hashes = hashesFor(engineState.sentMessages);
+	}
 
 	// The retry only runs at zero effect, so every content accumulator is
 	// already empty — this is belt-and-braces for the bookkeeping fields
@@ -864,7 +874,7 @@ export async function driveClaude<M extends WireMember>(
 
 		deps.signal.addEventListener("abort", onAbort, { once: true });
 		try {
-			outer: for await (const ev of engine.query({
+			const events = engine.query({
 				prompt: serializePrompt(engineState.sentMessages),
 				steers: callChannel,
 				options: {
@@ -895,7 +905,8 @@ export async function driveClaude<M extends WireMember>(
 						});
 					},
 				},
-			})) {
+			});
+			outer: for await (const ev of limitEventSilence(events, silence, () => bridge.running(), onAbort)) {
 				deps.assertAuthority();
 				if (ev.type === "rate_limit") run.quotaResetsAt = ev.resetsAt;
 				if (ev.type === "api_retry") {
@@ -958,6 +969,7 @@ export async function driveClaude<M extends WireMember>(
 					case "api_retry":
 					case "rate_limit":
 					case "compact_boundary":
+					case "alive":
 						break;
 					case "result":
 						// The result frame is the turn-complete signal — stop
@@ -1026,6 +1038,17 @@ export async function driveClaude<M extends WireMember>(
 			log.error("model stream error", engineState.rawError, { conversation: convId, model: label });
 		}
 
+		if (engineState.streamError === null && engineState.resultFrame === null && !deps.signal.aborted) {
+			deps.assertAuthority();
+			engineState.rawError = new Error(ENDED_EARLY);
+			engineState.streamError = ENDED_EARLY;
+			failCall("no-finish", engineState.rawError);
+			log.error("claude stream ended without its result event", engineState.rawError, {
+				conversation: convId,
+				model: label,
+			});
+		}
+
 		if (engineState.callOpen) failCall("no-finish");
 
 		// Zero effect means nothing content-bearing reached the wire —
@@ -1050,7 +1073,7 @@ export async function driveClaude<M extends WireMember>(
 				error: engineState.streamError,
 			});
 			sessionPlan.onDrop?.();
-			engineState.sentMessages = await sessionPlan.fullPrompt();
+			engineState.sentMessages = withJoined(await sessionPlan.fullPrompt());
 			engineState.hashes = hashesFor(engineState.sentMessages);
 			resetForRetry();
 			continue;
@@ -1061,7 +1084,9 @@ export async function driveClaude<M extends WireMember>(
 	const failure =
 		engineState.streamError === null
 			? null
-			: claudeProviderError(
+			: engineState.rawError instanceof SilentModelError
+				? engineState.rawError
+				: claudeProviderError(
 					engineState.streamError,
 					engineState.resultFrame,
 					run.lastAssistantError,

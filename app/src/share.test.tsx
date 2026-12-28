@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
+import { whenNothingHeld } from "./holds.ts";
 import { parseSharedPayload, usePendingShare, type GoblinSharePlugin, type PendingShare } from "./share.ts";
 
 describe("Goblin share adapter", () => {
@@ -167,6 +168,25 @@ describe("Goblin share adapter", () => {
 		});
 		return seen;
 	}
+
+	test("the automatic reload waits while the phone hands over a share", async () => {
+		const handed = Promise.withResolvers<unknown>();
+		Reflect.set(win, "Capacitor", {
+			Plugins: { GoblinShare: { addListener: () => ({ remove: async () => {} }), take: () => handed.promise } },
+		});
+		const seen = await mountProbe();
+		let reloads = 0;
+		whenNothingHeld(() => {
+			reloads++;
+		});
+		expect(reloads).toBe(0);
+		await act(async () => {
+			handed.resolve({ share: { text: "late share", files: [] } });
+			for (let i = 0; i < 10; i++) await Promise.resolve();
+		});
+		expect(seen.share?.text).toBe("late share");
+		expect(reloads).toBe(0);
+	});
 
 	test("missing native plugin leaves the hook empty", async () => {
 		const observed: { current: PendingShare | null } = { current: null };

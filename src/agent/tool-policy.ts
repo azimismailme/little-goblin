@@ -50,7 +50,7 @@ const actionRule = (
 ) => (input: unknown): ToolRule => {
 	const parsed = actionInput.safeParse(input);
 	if (!parsed.success) return FAIL_CLOSED;
-	return Object.hasOwn(actions, parsed.data.action) ? actions[parsed.data.action]! : fallback;
+	return (Object.hasOwn(actions, parsed.data.action) ? actions[parsed.data.action] : undefined) ?? fallback;
 };
 const sourceLookup: ToolRule = { read: "lookup", acts: false };
 const untrustedRead: ToolRule = { read: "untrusted", acts: false };
@@ -282,11 +282,27 @@ export const EXTRA_POLICY: Record<string, ToolPolicy> = {
 	request_login: P({ rule: fixedRule(NONE) }),
 };
 
+function isToolName(name: string): name is ToolName {
+	return Object.hasOwn(TOOL_POLICY, name);
+}
+
 export function policyOf(name: string): ToolPolicy {
-	if (Object.hasOwn(TOOL_POLICY, name)) return TOOL_POLICY[name as ToolName];
-	return Object.hasOwn(EXTRA_POLICY, name) ? EXTRA_POLICY[name]! : CONSERVATIVE_POLICY;
+	if (isToolName(name)) return TOOL_POLICY[name];
+	return (Object.hasOwn(EXTRA_POLICY, name) ? EXTRA_POLICY[name] : undefined) ?? CONSERVATIVE_POLICY;
+}
+
+const OMITTED = "[omitted]";
+
+function carriesMail(name: string, text: string): boolean {
+	if (name === "mail" || name === "mailbox") return true;
+	return (name === "bash" || name === "script") && /\bgoblin\b.*\bmail\b/.test(text.replace(/\\+[nrt]/g, " "));
 }
 
 export function toolLogArgument(name: string, input: unknown): string {
-	return name === "mailbox" ? "[omitted]" : JSON.stringify(input ?? null).slice(0, 200);
+	const text = JSON.stringify(input ?? null);
+	return carriesMail(name, text) ? OMITTED : text.slice(0, 200);
+}
+
+export function rejectedCallLogError(name: string, input: unknown, errorText: string): string {
+	return carriesMail(name, JSON.stringify(input ?? null)) ? OMITTED : errorText.slice(0, 300);
 }

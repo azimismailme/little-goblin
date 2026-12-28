@@ -709,6 +709,31 @@ describe("mobile: chats screen and navigation", () => {
 		await waitFor(() => win.location.pathname === "/app/c/fixture", "conversation");
 	});
 
+	test.each([
+		{ path: "/app/attention", heading: "Attention" },
+		{ path: "/app/archive", heading: "Archive 0" },
+		{ path: "/app/log", heading: "Log" },
+		{ path: "/app/settings", heading: "Settings " },
+		{ path: "/app/c/fixture/window", heading: "Context window" },
+	])("phone: $path keeps its heading and leaves the title to the top bar", async ({ path, heading }) => {
+		win.history.replaceState(null, "", path);
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		const hidden = () => [...container.querySelectorAll("main h1.phone-title, main h2.phone-title")]
+			.map((el) => el.textContent);
+		await waitFor(() => hidden().includes(heading), heading);
+		expect(container.querySelector("main > header .header-title")?.textContent).toBe(heading.replace(/ 0$| $/, ""));
+	});
+
+	test("phone: a bot page shows its name in the page, not in the top bar", async () => {
+		win.history.replaceState(null, "", "/app/b/little-goblin");
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector(".goblin-profile-header") !== null, "profile");
+		expect(container.querySelector("main > header .header-title.phone-title")?.textContent).toBe("Little Goblin");
+		expect(container.querySelector(".goblin-profile-header strong")?.textContent).toBe("Little Goblin");
+	});
+
 	test("phone: a note returns to the notes index", async () => {
 		win.history.replaceState(null, "", "/app/n/example");
 		root = createRoot(container);

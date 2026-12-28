@@ -7,19 +7,22 @@
 
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { LITTLE_GOBLIN_BOT_ID, type BotStore } from "./bots.ts";
+import { LITTLE_GOBLIN_BOT_ID } from "./bots.ts";
+import type { BotStore } from "./bots.ts";
 import type { ThinkingLevel } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { composeTurnSinks } from "./app-media.ts";
-import { PUBLIC_CHILD_TYPE, type AgentType } from "./agent-types.ts";
+import { PUBLIC_CHILD_TYPE } from "./agent-types.ts";
+import type { AgentType } from "./agent-types.ts";
 import { PUBLIC_TOOL_NAMES } from "./agent/tool-policy.ts";
 import type { Desktops } from "./desktops.ts";
 import type { LeaseHolder } from "./desktops-store.ts";
 import { log } from "./log.ts";
 import { BoundaryError } from "./boundary-error.ts";
 import { messageText } from "./memory/mod.ts";
-import { userMessage, type Runtime } from "./runtime.ts";
+import { userMessage } from "./runtime.ts";
+import type { Runtime } from "./runtime.ts";
 import { agentNoticeTag } from "./tags.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import type { DevelopmentInput } from "./wake-store.ts";
@@ -37,6 +40,8 @@ export type AgentChildStatus =
 // (delegation-notices.ts); a child's claim is bounded before it is
 // fenced into the parent's history.
 const RESULT_CAP = 16 * 1024;
+const LOOP_CUT_LINE =
+	"[Goblin's loop detector cut this subagent before it finished. The text below is what it could say at that point.]";
 
 export const PUBLIC_BRIEF_MAX_CHARS = 4000;
 
@@ -151,7 +156,7 @@ export interface AgentChildrenDeps {
 	/** The desktop pool — a computer child's leases release at
 	 * settlement. Late-bound like turn-tools' getter: absent = no pool. */
 	desktops?(): Desktops | null;
-	beforeLeaseRelease?(childConversationId: string, desktop: string): Promise<void>;
+	beforeLeaseRelease?: (childConversationId: string, desktop: string) => Promise<void>;
 }
 
 export interface SpawnInput {
@@ -297,6 +302,12 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		return row == null ? null : toChild(row);
 	}
 
+	function mustGet(conversationId: string): AgentChild {
+		const child = get(conversationId);
+		if (child === null) throw new Error(`agent child ${conversationId} no longer exists`);
+		return child;
+	}
+
 	function runningCount(): number {
 		return qRunningCount.get()?.n ?? 0;
 	}
@@ -404,7 +415,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		const settledAt = nowIso();
 		const updated = qSettle.run(status, settledAt, conversationId);
 		if (updated.changes !== 1) return { child: get(conversationId) ?? child, result };
-		const settled = get(conversationId)!;
+		const settled = mustGet(conversationId);
 		log.info("agent child settled", {
 			child: settled.conversationId,
 			parent: settled.parentConversationId,
@@ -478,7 +489,10 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					settle(conversationId, "needs-input", ask, submitted);
 				} else {
 					const last = store.lastEntry(conversationId, "assistant");
-					const result = last === null ? null : messageText(last.message);
+					const text = last === null ? null : messageText(last.message);
+					const cut = done.forced === "repeat" || done.forced === "watchdog";
+					if (cut) log.info("agent child cut by the loop detector", { child: conversationId, forced: done.forced });
+					const result = cut ? `${LOOP_CUT_LINE}\n\n${text === null || text === "" ? "(no reply text)" : text}` : text;
 					settle(conversationId, "done", result, submitted);
 				}
 			} else if (done.kind === "fenced") {
@@ -535,7 +549,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					grants.revoke(conv.id, nowIso());
 					pendingTurns.set(conv.id, Math.max(0, (pendingTurns.get(conv.id) ?? 1) - 1));
 					qSettle.run("stopped", nowIso(), conv.id);
-					const stopped = get(conv.id)!;
+					const stopped = mustGet(conv.id);
 					log.warn("public child not started — parent stopped, reset or deleted, or grant revoked", {
 						child: conv.id,
 						parent: stopped.parentConversationId,
@@ -580,7 +594,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			const row = qNextQueued.get();
 			if (row == null) return;
 			if (qStart.run(nowIso(), row.conversation_id).changes !== 1) continue;
-			const child = get(row.conversation_id)!;
+			const child = mustGet(row.conversation_id);
 			log.info("agent child started", {
 				child: child.conversationId,
 				parent: child.parentConversationId,
@@ -592,7 +606,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 
 	function startOrQueue(spawned: AgentChild): { child: AgentChild; queued: boolean } {
 		pump();
-		const child = get(spawned.conversationId)!;
+		const child = mustGet(spawned.conversationId);
 		const queued = child.status === "queued";
 		if (queued) {
 			log.info("agent child queued", {
@@ -612,7 +626,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		if (sources.accessOf(conversationId).kind === "public") {
 			grants.revoke(conversationId, nowIso());
 		}
-		const stopped = get(conversationId)!;
+		const stopped = mustGet(conversationId);
 		log.info("agent child stopped before it started", {
 			child: conversationId,
 			parent: stopped.parentConversationId,
@@ -679,6 +693,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					model,
 					// The config default (config-schema preferences) is what a
 					// null-thinking parent gets at its own model calls.
+					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- initializeSettings parses the level with modelSettingsSchema before the child stores it
 					thinking: (input.parent.thinking as ThinkingLevel | null) ?? "medium",
 				},
 				nowIso(),
@@ -693,7 +708,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				input.desktop ?? null,
 				input.desktop === undefined ? 0 : 1,
 			);
-			const spawned = get(conv.id)!;
+			const spawned = mustGet(conv.id);
 			log.info("agent child spawned", {
 				child: spawned.conversationId,
 				parent: input.parent.id,
@@ -718,7 +733,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				}
 				if (refusal !== null) {
 					qFailQueued.run(nowIso(), conv.id);
-					const failed = get(conv.id)!;
+					const failed = mustGet(conv.id);
 					resolveWaiters(failed, refusal);
 					return { child: failed, queued: false, spawnError: refusal };
 				}
@@ -759,6 +774,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					brief,
 					{
 						model,
+						// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- initializeSettings parses the level with modelSettingsSchema before the child stores it
 						thinking: (parent.thinking as ThinkingLevel | null) ?? "medium",
 					},
 					createdAt,
@@ -774,7 +790,8 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					null,
 					0,
 				);
-				const seq = store.append(child.id, [userMessage([{ type: "text", text: brief }])])[0]!;
+				const [seq] = store.append(child.id, [userMessage([{ type: "text", text: brief }])]);
+				if (seq === undefined) throw new Error(`public brief for ${child.id} was not stored`);
 				grants.insert({
 					conversationId: child.id,
 					parentConversationId: parent.id,
@@ -785,7 +802,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				});
 				sources.markConversation(child.id, ["public-brief", ...sources.originsOf(parent.id)]);
 			})();
-			const spawned = get(childId)!;
+			const spawned = mustGet(childId);
 			log.info("agent child spawned", {
 				child: spawned.conversationId,
 				parent: parent.id,
@@ -843,8 +860,8 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				steering: child.status === "running",
 				chars: text.length,
 			});
-			submitTurn(get(conversationId)!, text);
-			return { child: get(conversationId)! };
+			submitTurn(mustGet(conversationId), text);
+			return { child: mustGet(conversationId) };
 		},
 
 		stop(conversationId) {
@@ -856,7 +873,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			// non-running row and stays quiet — the stop tool result is
 			// the report, no extra wake.
 			qSettle.run("stopped", nowIso(), conversationId);
-			const stopped = get(conversationId)!;
+			const stopped = mustGet(conversationId);
 			log.info("agent child stopped", { child: conversationId, parent: stopped.parentConversationId });
 			if (sources.accessOf(conversationId).kind === "public") {
 				grants.revoke(conversationId, nowIso());
@@ -937,7 +954,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				const reason = "a restart cut the child before it got its desktop";
 				wakeParent(child, "failed", reason);
 				qFailQueued.run(nowIso(), child.conversationId);
-				const failed = get(child.conversationId)!;
+				const failed = mustGet(child.conversationId);
 				resolveWaiters(failed, reason);
 				releaseChildLeases(failed);
 			}
