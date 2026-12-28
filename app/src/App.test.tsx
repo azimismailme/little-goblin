@@ -5302,6 +5302,98 @@ describe("app notes and chat navigation", () => {
 		});
 	});
 
+	const typeDraft = (text: string) =>
+		typeInto(container.querySelector("form.composer .message-box")!, text, win.HTMLTextAreaElement.prototype);
+	const caretAtEnd = () => {
+		const state = boxView(container.querySelector("form.composer .message-box")!)!.state;
+		return state.selection.empty && state.selection.to === state.doc.content.size - 1;
+	};
+	const boxFocused = () => win.document.activeElement?.classList.contains("message-box") === true;
+
+	const openRollOne = async () => {
+		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+		stored = [textMessage("old-u", "user", "old roll message")];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+	};
+	const rollElsewhere = async () => {
+		rollingRows = [convRow("roll two", { id: "app/roll-2" }), ...rollingRows];
+		stored = [textMessage("new-u", "user", "new roll message")];
+		await resume();
+	};
+
+	test("typed text and the focused box go to a new roll that began on another device", async () => {
+		await openRollOne();
+		await act(async () => container.querySelector<HTMLElement>("form.composer .message-box")!.focus());
+		await typeDraft("half a thought");
+		expect(boxFocused()).toBe(true);
+		await rollElsewhere();
+		expect(container.textContent).toContain("new roll message");
+		expect(composerText()).toBe("half a thought");
+		expect(boxFocused()).toBe(true);
+		expect(caretAtEnd()).toBe(true);
+		expect(loadComposerDraft("app/roll-2")).toEqual(textDraft("half a thought"));
+		expect(loadComposerDraft("app/roll-1")).toBeNull();
+	});
+
+	test("typed text goes to a new roll that began while another page was open", async () => {
+		await openRollOne();
+		await typeDraft("half a thought");
+		await openDesktopPage(container, click, "Archive");
+		expect(container.querySelector("form.composer")).toBeNull();
+		await rollElsewhere();
+		await click(container.querySelector('a[href="/app/rolling"]'));
+		expect(composerText()).toBe("half a thought");
+		expect(loadComposerDraft("app/roll-1")).toBeNull();
+	});
+
+	test("a draft already in the new roll is kept beside the text that moves there", async () => {
+		await openRollOne();
+		await typeDraft("half a thought");
+		saveComposerDraft("app/roll-2", textDraft("kept words"));
+		await rollElsewhere();
+		expect(composerText()).toBe("half a thought\n\nkept words");
+		expect(loadComposerDraft("app/roll-1")).toBeNull();
+	});
+
+	for (const listFirst of [true, false]) {
+		test(`text typed during a send goes to the new roll when the list shows it ${listFirst ? "before" : "after"} the POST settles`, async () => {
+			await openRollOne();
+			rollingReply = { conversationId: "app/roll-2", rolled: true };
+			const gate = Promise.withResolvers<void>();
+			rollingHold = gate.promise;
+			await sendComposer("first");
+			await typeDraft("first and more");
+			if (listFirst) await rollElsewhere();
+			await act(async () => gate.resolve());
+			await settle();
+			if (!listFirst) await rollElsewhere();
+			expect(composerText()).toBe(" and more");
+			expect(loadComposerDraft("app/roll-2")).toEqual(textDraft(" and more"));
+			expect(loadComposerDraft("app/roll-1")).toBeNull();
+		});
+	}
+
+	test("text typed during a send from an earlier roll goes along; the latest roll's own draft stays there", async () => {
+		await openRollOne();
+		await rollElsewhere();
+		await typeDraft("words for roll two");
+		await click([...container.querySelectorAll(".rolling-history-bar button")].find((button) =>
+			button.textContent?.includes("Previous conversation"),
+		));
+		expect(composerText()).toBe("");
+		rollingReply = { conversationId: "app/roll-3", rolled: true };
+		const gate = Promise.withResolvers<void>();
+		rollingHold = gate.promise;
+		await sendComposer("first");
+		await typeDraft("first and more");
+		await act(async () => gate.resolve());
+		await settle();
+		expect(composerText()).toBe(" and more");
+		expect(loadComposerDraft("app/roll-1")).toBeNull();
+		expect(loadComposerDraft("app/roll-2")).toEqual(textDraft("words for roll two"));
+	});
+
 	test("returning to the app re-reads the roll on screen and reopens its events", async () => {
 		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
 		stored = [textMessage("u1", "user", "first message")];

@@ -645,6 +645,13 @@ roll keeps the model and thinking level of the roll before it, like any
 roll, and wakes follow the rule
 above.
 
+When a chat moves on without that button (a send, a voice note or another
+device starts the new conversation), the typed text and the message box move
+with it, and the box keeps the keyboard focus (operator, 2026-12-27, #1367). A
+draft already in the new conversation stays, below the text that moves in.
+This covers the Rolling chat and a send in a bot's main chat. A device that
+was closed when the new conversation began keeps the text under the earlier one.
+
 **Custom bots (#1006).** Each bot's main chat uses the same quiet-gap rule
 and manual action, and keeps its own chain. Each new conversation keeps the
 model and thinking level of the one before it. Saving a model or thinking

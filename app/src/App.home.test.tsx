@@ -5,8 +5,15 @@ import { createRoot, type Root } from "react-dom/client";
 import type { AppAttentionItem, AppBot, AppBotPatch, AppConfigView, AppConversationList } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
 import { textDraft } from "./chat/draft.ts";
+import { boxView } from "./chat/MessageBox.tsx";
 import { loadComposerDraft, saveComposerDraft } from "./composerDraft.ts";
 import { LIST_ENTRY, confirmText, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
+
+const typeInBox = (box: Element, text: string) => {
+	const view = boxView(box);
+	if (view === undefined) throw new Error("no message box");
+	view.dispatch(view.state.tr.insertText(text, 1, view.state.doc.content.size - 1));
+};
 
 type Conv = AppConversationList["conversations"][number];
 
@@ -649,6 +656,35 @@ describe("home screen", () => {
 		expect(container.querySelector('.bot-row a[aria-current="page"]')?.textContent).toContain("Workshop");
 		await click(".rolling-history-bar button");
 		expect(win.location.pathname).toBe("/app/c/workshop");
+	});
+
+	test("text typed during a send that starts a bot's new conversation goes along with the box and its focus on a phone", async () => {
+		phone = true;
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		await open("/app/c/workshop");
+		const reply = Promise.withResolvers<Response>();
+		botRequestResponse = reply.promise;
+		const box = () => container.querySelector("form.composer .message-box")!;
+		await act(async () => typeInBox(box(), "first"));
+		await act(async () => {
+			container.querySelector("form.composer")!.dispatchEvent(
+				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+			);
+		});
+		await act(async () => {
+			boxView(box())!.focus();
+			typeInBox(box(), "first and more");
+		});
+		conversations = [conv("workshop-2"), conv("workshop")];
+		bots = [workshopBot({ mainConversationId: "app/workshop-2", previousMainConversationIds: ["app/workshop"] })];
+		await act(async () => reply.resolve(Response.json({ submitted: true, conversationId: "app/workshop-2", rolled: true }, { status: 202 })));
+		await act(async () => {});
+		expect(win.location.pathname).toBe("/app/c/workshop-2");
+		expect(box().textContent).toBe(" and more");
+		expect(win.document.activeElement === (box() as unknown)).toBe(true);
+		expect(loadComposerDraft("app/workshop-2")).toEqual(textDraft(" and more"));
+		expect(loadComposerDraft("app/workshop")).toBeNull();
 	});
 
 	test("a bot row links to the same earlier conversation that its click opens", async () => {
