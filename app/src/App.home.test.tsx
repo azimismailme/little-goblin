@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AppAttentionItem, AppBot, AppBotPatch, AppConfigView, AppConversationList } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
+import { loadAskAnswer, saveAskAnswer } from "./askAnswer.ts";
 import { textDraft } from "./chat/draft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
 import { loadComposerDraft, saveComposerDraft } from "./composerDraft.ts";
@@ -685,6 +686,15 @@ describe("home screen", () => {
 		expect(win.document.activeElement === (box() as unknown)).toBe(true);
 		expect(loadComposerDraft("app/workshop-2")).toEqual(textDraft(" and more"));
 		expect(loadComposerDraft("app/workshop")).toBeNull();
+	});
+
+	test("opening the app clears typed answers of closed questions and keeps the open one's", async () => {
+		attention = [{ ...approval, id: "ask:7", kind: "ask" }];
+		saveAskAnswer(7, "still open");
+		saveAskAnswer(8, "closed elsewhere");
+		await open("/app/");
+		expect(loadAskAnswer(7)).toBe("still open");
+		expect(loadAskAnswer(8)).toBe("");
 	});
 
 	test("a bot row links to the same earlier conversation that its click opens", async () => {

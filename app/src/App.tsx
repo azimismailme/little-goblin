@@ -54,6 +54,8 @@ import {
 	UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
 import { describe, LoadFailed, relTime } from "./opsShared.tsx";
+import { useClearClosedAnswers } from "./askAnswer.ts";
+import { holdReload } from "./holds.ts";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft, takeFocus } from "./chat/useSubmit.ts";
@@ -293,6 +295,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		target: ShareTarget;
 		n: number;
 	} | null>(null);
+	const shareWaits = pendingShare.share !== null || sendToShare !== null || shareDraft !== null;
+	useEffect(() => (shareWaits ? holdReload() : undefined), [shareWaits]);
+	useClearClosedAnswers();
 	const shareSequence = useRef(0);
 	const conversationsLive = useLive("conversations");
 	const notesLive = useLive("notes");
