@@ -1253,7 +1253,8 @@ is now the home screen, and the avatar means only the agent.
 
 Not chosen: the same marks with rows that stay in place; today's layout with
 correct marks. Accepted limits: another device can show a new reply for a
-moment before the open one marks it read.
+moment before the open one marks it read. The open chat marks a reply read
+only after its own history read reached that reply.
 
 ### Questions (rulings 2026-11-24 and 2026-11-26, #930; 2026-12-25, #1243)
 
@@ -1387,8 +1388,10 @@ feed and one copy of each list. It starts after the auth gate passes.
   read decides if the token is dead.
 - **Not on the feed.** An open note re-checks on window focus: its own saves
   move the notes version, and a re-check at each save could race a newer one.
-  An open chat has its own event stream; a note stored outside a turn sends
-  `history` on it after the commit. Memory, Status, Files, Log and
+  An open chat has its own event stream, dropped after the same silence as
+  the feed; the chat then connects again and re-reads its history. The
+  results of approved actions and the decisions on actions, bots and skills
+  send `history` on it after their note commits. Memory, Status, Files, Log and
   Settings load as before. The Attention page still polls memory status
   while it watches a retry.
 
