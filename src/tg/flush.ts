@@ -12,6 +12,7 @@ import { channelOf } from "../conversation-address.ts";
 import { projectRollText, rollingChatId, routeDm, routeDmMessage } from "../rolling.ts";
 import { userMessage } from "../runtime.ts";
 import { log } from "../log.ts";
+import { chatNameInTelegram } from "./chat-name.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { ensurePersonaClass } from "./guest.ts";
 import { sendRollMarker } from "./notify.ts";
@@ -288,7 +289,7 @@ function admitAppBatch(
 	}
 	for (const chat of new Set(items.map((i) => i.chatId))) {
 		void withTimeout(
-			env.api.sendMessage(chat, `sent to ${conv.title ?? "app conversation"}`, {
+			env.api.sendMessage(chat, `sent to ${chatNameInTelegram(conv) ?? "app conversation"}`, {
 				disable_notification: true,
 			}),
 			"sendMessage (ping reply ack)",

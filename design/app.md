@@ -974,7 +974,8 @@ child pings the *current* DM — `<title>: <head of the reply>` plus a
 link, appended as an assistant event (answerable in chat) and counted
 for the gap rule. A chat with memory off rings with one plain line and the
 link, with no title, reply or error text, because the DM copy is searchable
-(operator, 2026-12-27, #1347). A swipe-reply routes to the app conversation
+(operator, 2026-12-27, #1347); restart notices and the `sent to` line call it
+"a private chat". A swipe-reply routes to the app conversation
 (headless, so it rings back); the DM acknowledges `sent to <title>`
 (delivery only). The ping → conversation mapping is durable by the
 ping's message id, so replies after a restart still route.

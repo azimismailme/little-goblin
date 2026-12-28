@@ -14,6 +14,7 @@ import {
 	sendInterruptedTurnNotices,
 	sendStrandedInputNotices,
 } from "./turn-notice.ts";
+import { chatNameInTelegram } from "./chat-name.ts";
 
 setLogFile(null);
 
@@ -110,6 +111,26 @@ const failed = (lines: Line[]) =>
 	lines.filter((l) => l.msg === "interrupted turn notice send failed");
 
 describe("interrupted turn notices", () => {
+	test("a chat with memory off is never named, for a cut turn or an unanswered message", () => {
+		const { store, journal } = crashBed((store) => {
+			const cut = store.resolve(appAddress("cut"), "/w");
+			const waiting = store.resolve(appAddress("waiting"), "/w");
+			for (const { id } of [cut, waiting]) store.setMeta(id, { title: "zanzibar plan", memoryExcluded: true });
+			return { seeds: [{ runId: "aaaabbbb-cut", convId: cut.id }] };
+		});
+		const { api, sends } = fakeApi({ autoResolve: true });
+		const pending = journal.pendingBootNotices();
+		const name = (id: string) => chatNameInTelegram(store.get(id));
+		sendInterruptedTurnNotices(api, pending.interrupted, [111], name, journal);
+		sendStrandedInputNotices(api, [{ id: 99, conversationId: "app/waiting", count: 1 }], [111], name, journal);
+		expect(sends.map((s) => s.text)).toEqual([
+			expect.stringContaining("interrupted turn aaaabbbb — a private chat, started"),
+			expect.stringContaining("a private chat: 1 message(s)"),
+		]);
+		expect(sends.map((s) => s.text).join()).not.toContain("zanzibar");
+		store.close();
+	});
+
 	test("each at-open run notifies every operator once; text carries title and counts", async () => {
 		const dir = tmpDir("goblin-tn-log-");
 		const logPath = join(dir, "goblin.log");
@@ -137,7 +158,7 @@ describe("interrupted turn notices", () => {
 				api,
 				pendingInterrupted(journal),
 				OPERATORS,
-				(id) => store.get(id)?.title ?? undefined,
+				(id) => chatNameInTelegram(store.get(id)),
 				journal,
 			);
 			bootContinued = true;
@@ -463,7 +484,7 @@ describe("stranded input notices", () => {
 				api,
 				journal.pendingBootNotices().stranded,
 				OPERATORS,
-				(id) => store.get(id)?.title ?? undefined,
+				(id) => chatNameInTelegram(store.get(id)),
 				journal,
 			);
 			expect(ret).toBeUndefined();

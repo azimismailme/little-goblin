@@ -36,6 +36,7 @@ import type { ProgramApproval } from "../program-approval.ts";
 import type { Runtime } from "../runtime.ts";
 import type { SkillSources } from "../skill-provenance.ts";
 import type { System1Client } from "../system1.ts";
+import { chatNameInTelegram } from "../tg/chat-name.ts";
 import { makeBotCleanup } from "../tg/cleanup.ts";
 import { withTimeout } from "../tg/deadline.ts";
 import { makeTelegramMailLane, startTelegramMailApproval } from "../tg/mail-approval.ts";
@@ -295,14 +296,14 @@ export function openTelegramAttach(deps: TelegramAttachDeps): TelegramAttach {
 								running.bot.api,
 								pending.interrupted,
 								configRef.current.operators,
-								(id) => startDeps.store.get(id)?.title ?? undefined,
+								(id) => chatNameInTelegram(startDeps.store.get(id)),
 								startDeps.journal,
 							);
 							sendStrandedInputNotices(
 								running.bot.api,
 								pending.stranded,
 								configRef.current.operators,
-								(id) => startDeps.store.get(id)?.title ?? undefined,
+								(id) => chatNameInTelegram(startDeps.store.get(id)),
 								startDeps.journal,
 							);
 						}
