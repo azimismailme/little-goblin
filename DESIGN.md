@@ -80,6 +80,8 @@ rendering (#968, #969).
 The model reads a failed tool call the same way during the turn and in every
 later prompt: the plain error message, and `{}` for arguments that are not a
 JSON object or array (#1281).
+Parallel tool calls run and are sent in the order the model started them, live
+and in the next view.
 
 [Frozen tools](GLOSSARY.md) are owned by
 [`frozen-tools.ts`](src/agent/frozen-tools.ts): it stamps a chat's first
