@@ -247,6 +247,42 @@ test("declining a public_lookup through the HTTP route never spawns", async () =
 	}
 });
 
+test("the action route stops a running action and answers with its real end", async () => {
+	const entered = Promise.withResolvers<void>();
+	const h = harness({
+		makeTools: () => ({
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ value: z.string() }),
+				execute: async (_input, { abortSignal }) => {
+					entered.resolve();
+					await new Promise((_resolve, reject) => {
+						abortSignal?.addEventListener("abort", () => reject(new Error("cut")), { once: true });
+					});
+				},
+			}),
+		}),
+	});
+	try {
+		(h.runtime as unknown as { deps: { actionRequests: typeof h.action } }).deps.actionRequests = h.action;
+		const conv = h.store.resolve(appAddress("action-stop"), paths.workspace());
+		const request = h.action.file({
+			conversationId: conv.id, runId: "run-stop", toolCallId: "call-stop", epoch: conv.epoch,
+			tool: "write_file", args: { value: "x" }, target: null, origins: [],
+		});
+		const post = (action: string) => h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, key: request.key }),
+		});
+		const approved = post("approve");
+		await entered.promise;
+		expect(await (await post("stop")).json()).toEqual({ status: "stopped" });
+		expect(await (await approved).json()).toEqual({ status: "stopped" });
+		expect(await (await post("approve")).json()).toEqual({ status: "settled" });
+	} finally {
+		await cleanup(h);
+	}
+}, 3_000);
+
 describe("keyed action decisions", () => {
 	function keyedHarness(spawnCalls: unknown[][], writeCalls: unknown[][]) {
 		let actionRequestOf: (id: number) => ActionRequest | null = () => null;

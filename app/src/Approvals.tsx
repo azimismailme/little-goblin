@@ -202,7 +202,7 @@ function SettledApprovalCard({
 	);
 }
 
-function SettledActionApprovalCard({ token, id, working }: { token: string | null; id: number; working: boolean }) {
+export function SettledActionApprovalCard({ token, id, working }: { token: string | null; id: number; working: boolean }) {
 	const [request, setRequest] = useState<AppActionRequest | null | undefined>(undefined);
 	const [failure, setFailure] = useState<string | null>(null);
 	const [attempt, setAttempt] = useState(0);
@@ -229,7 +229,7 @@ function SettledActionApprovalCard({ token, id, working }: { token: string | nul
 		);
 	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
 	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
-	return <ActionApprovalCard key={request.state} token={token} request={request} />;
+	return <ActionApprovalCard token={token} request={request} onSettled={setRequest} />;
 }
 
 export function ActionApprovalCard({ token, request, onDone, onSettled }: {
@@ -244,24 +244,67 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	const [artifact, setArtifact] = useState(() =>
 		request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null,
 	);
+	const [running, setRunning] = useState(request.state === "running");
+	const [stopping, setStopping] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const cardRef = useRef<HTMLElement | null>(null);
 	const decidedHere = useRef(false);
+	const keepFocus = () => {
+		const active = document.activeElement;
+		if (active === document.body || cardRef.current?.contains(active) === true) cardRef.current?.focus();
+	};
 	const publicParsed = request.tool === "public_lookup" ? parsePublicLookupArgs(request.args) : null;
 	const outcomeText = outcome === "mismatch" ? "This request changed. Nothing ran." : outcome;
+	const binding = {
+		key: request.key ?? null,
+		...(publicParsed?.ok ? { brief: publicParsed.brief } : {}),
+	};
+	const stop = async () => {
+		setStopping(true);
+		setError(null);
+		try {
+			const result = await decideActionApproval(token, request.id, "stop", binding);
+			if (result.status === "settled") return;
+			keepFocus();
+			setRunning(false);
+			if (settled) {
+				setOutcome(result.status);
+				onSettled?.({
+					...request,
+					state: result.status,
+					...(result.outcome === undefined ? {} : { outcome: result.outcome }),
+				});
+			}
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setStopping(false);
+		}
+	};
+	const stopButton = running && (
+		<button type="button" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping…" : "Stop"}</button>
+	);
+	const stoppedNote = outcome === "stopped" && (
+		<p>You stopped this while it ran. Some or all of its work may already be done. It will not run again.</p>
+	);
 	useEffect(() => {
 		if (settled && decidedHere.current) cardRef.current?.focus();
 	}, [settled]);
+	useEffect(() => {
+		if ((outcome !== "approved" && outcome !== "running") || request.state === "pending" || request.state === outcome) return;
+		if (running && request.state !== "running" && cardRef.current?.contains(document.activeElement) === true) cardRef.current.focus();
+		setOutcome(request.state);
+		setRunning(request.state === "running");
+		setArtifact(request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null);
+	}, [request, outcome, running]);
 	const decide = async (action: "approve" | "decline") => {
 		if (busy || settled) return;
 		decidedHere.current = true;
 		setBusy(true);
+		setRunning(action === "approve");
 		setError(null);
 		try {
-			const result = await decideActionApproval(token, request.id, action, {
-				key: request.key ?? null,
-				...(publicParsed?.ok ? { brief: publicParsed.brief } : {}),
-			});
+			const result = await decideActionApproval(token, request.id, action, binding);
 			setSettled(true);
 			setOutcome(result.status);
 			setArtifact(result.status === "done" && request.tool === "artifact" ? artifactOf(result.outcome) : null);
@@ -274,6 +317,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
 			setBusy(false);
+			setRunning(false);
 		}
 	};
 	if (publicParsed !== null && !publicParsed.ok) {
@@ -302,6 +346,8 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
 				{busy && <span className="cap" role="status">Working…</span>}
 			</div>}
+			{stoppedNote}
+			{stopButton}
 			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
 			{error !== null && <p role="alert" className="error">{error}</p>}
@@ -325,6 +371,8 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
 			{busy && <span className="cap" role="status">Working…</span>}
 		</div>}
+		{stoppedNote}
+		{stopButton}
 		{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 		{error !== null && <p role="alert" className="error">{error}</p>}
 	</article>;

@@ -14,7 +14,9 @@ export const ACTION_REQUEST_STATES = [
 	"failed",
 	"uncertain",
 ] as const;
-export type ActionRequestState = (typeof ACTION_REQUEST_STATES)[number];
+export type ActionRequestState = (typeof ACTION_REQUEST_STATES)[number] | "stopped";
+
+const STOPPED_REASON = "stopped by the operator";
 
 export interface ActionRequest {
 	id: number;
@@ -78,7 +80,7 @@ function mapRow(input: unknown): ActionRequest {
 		target: parseJson(row.target_json),
 		origins: z.array(z.string()).parse(JSON.parse(row.origins_json)),
 		key: row.key,
-		state: row.state,
+		state: row.state === "uncertain" && row.reason === STOPPED_REASON ? "stopped" : row.state,
 		createdAt: row.created_at,
 		decidedAt: row.decided_at,
 		decidedBy: row.decided_by,
@@ -182,15 +184,18 @@ export function openActionRequests(db: Database, now: () => Date) {
 		start(id: number): boolean {
 			return changes("UPDATE action_requests SET state = 'running', started_at = ? WHERE id = ? AND state = 'approved'", nowIso(), id);
 		},
-		finish(id: number, state: "done" | "failed" | "uncertain", outcome: unknown): boolean {
+		finish(id: number, result: "done" | "failed" | "uncertain" | "stopped", outcome: unknown): boolean {
+			const state = result === "stopped" ? "uncertain" : result;
+			const reason = result === "stopped" ? STOPPED_REASON : null;
 			const serialized = JSON.stringify(outcome) ?? "null";
 			const bounded = serialized.length > 16 * 1024
 				? JSON.stringify({ truncated: true, preview: serialized.slice(0, 16 * 1024 - 128) })
 				: serialized;
 			return db.transaction(() => {
 				const updated = changes(
-					"UPDATE action_requests SET state = ?, finished_at = ?, outcome_json = ? WHERE id = ? AND state = 'running'",
+					"UPDATE action_requests SET state = ?, reason = ?, finished_at = ?, outcome_json = ? WHERE id = ? AND state = 'running'",
 					state,
+					reason,
 					nowIso(),
 					bounded,
 					id,

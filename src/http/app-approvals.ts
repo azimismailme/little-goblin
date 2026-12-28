@@ -29,7 +29,7 @@ const mailDecisionBody = z.discriminatedUnion("action", [
 ]);
 const botDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
 const actionDecisionBody = z.strictObject({
-	action: z.enum(["approve", "decline"]),
+	action: z.enum(["approve", "decline", "stop"]),
 	key: z.uuid().optional(),
 	brief: z.string().optional(),
 });
@@ -385,7 +385,10 @@ export async function handleApprovalsRoute(
 			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "declined", actor: APP_ACTOR });
 			return Response.json({ status: "declined" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
 		}
-		const status = await deps.runtime.runActionRequest(id, APP_ACTOR, parsed.data.key);
+		if (parsed.data.action === "stop") await deps.runtime.stopActionRequest(id);
+		const status = parsed.data.action === "stop"
+			? "stopped"
+			: await deps.runtime.runActionRequest(id, APP_ACTOR, parsed.data.key);
 		if (status === "restarting") {
 			return Response.json(
 				{ error: "Goblin is restarting — approve it again in a moment" },
@@ -400,7 +403,7 @@ export async function handleApprovalsRoute(
 		const responseStatus: AppActionDecisionResponse["status"] =
 			status === "settled"
 				? "settled"
-				: request.state === "done" || request.state === "failed" || request.state === "uncertain" || request.state === "expired"
+				: request.state === "done" || request.state === "failed" || request.state === "uncertain" || request.state === "stopped" || request.state === "expired"
 					? request.state
 					: "settled";
 		const response: AppActionDecisionResponse = {

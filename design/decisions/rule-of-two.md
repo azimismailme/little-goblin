@@ -503,6 +503,14 @@ times.
   then runs the tool's own execute outside any model turn. An uncertain
   outcome is never retried. A follow-up note reports the outcome in the
   chat and gives no new authority.
+- **Stop reaches a running action** (operator, 2026-12-27). Stop in the
+  chat, or Stop on the card, sends the abort signal to the tool call. The
+  card's Stop leaves a running turn alone. The request ends as `stopped`,
+  and the card and the note say that some or all of the work may already
+  be done. It never runs again. A Stop before the tool starts expires the
+  request: nothing ran. The row keeps `uncertain` plus a reason, so an
+  older release can still read it. A shutdown does not stop the action;
+  the restart rule below covers it.
 - **Existing owners stay.** Mail, program, bot and skill approvals keep
   their own cards; the gate files no second request for them.
 - **Survives restart.** Pending requests reload. A request found

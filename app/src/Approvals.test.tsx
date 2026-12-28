@@ -6,7 +6,7 @@ import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppBotProposal, AppMailDraft, AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
-import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
+import { ActionApprovalCard, ApprovalCard, SettledActionApprovalCard, ApprovalsPanel, BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
 import { ts } from "./opsShared.tsx";
 import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
@@ -585,6 +585,99 @@ test("a public lookup card shows the brief first and posts one keyed approval", 
 	const focused: unknown = win.document.activeElement;
 	const card: unknown = container.querySelector("article");
 	expect(focused === card).toBe(true);
+});
+
+test("a running action can be stopped from its card, and the card says what that means", async () => {
+	const approved = Promise.withResolvers<Response>();
+	const sent: unknown[] = [];
+	globalThis.fetch = Object.assign(
+		async (_url: unknown, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body)) as { action: string };
+			sent.push(body.action);
+			if (body.action === "approve") return approved.promise;
+			approved.resolve(Response.json({ status: "stopped" }));
+			return Response.json({ status: "stopped" });
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={ACTION} />));
+	expect(cardButton("Stop")).toBeUndefined();
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => cardButton("Stop")?.click());
+	expect(sent).toEqual(["approve", "stop"]);
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(container.textContent).toContain("Some or all of its work may already be done. It will not run again.");
+	expect(cardButton("Stop")).toBeUndefined();
+	expect(cardButton("Approve")).toBeUndefined();
+});
+
+test("a card opened while its action runs also offers Stop", async () => {
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ status: "stopped" }),
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={{ ...ACTION, state: "running" }} />));
+	await act(async () => cardButton("Stop")?.click());
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
+});
+
+test("a card opened while its action runs follows it to its end, also after a failed read", async () => {
+	const answers: (() => Response)[] = [
+		() => Response.json({ ...ACTION, state: "approved" }),
+		() => Response.json({ ...ACTION, state: "running" }),
+		() => Response.json({ error: "busy" }, { status: 503 }),
+		() => Response.json({ ...ACTION, state: "failed", outcome: "no such file" }),
+	];
+	let reads = 0;
+	globalThis.fetch = Object.assign(
+		async () => (answers[reads++] ?? answers.at(-1)!)(),
+		{ preconnect: realFetch.preconnect },
+	);
+	const title = () => container.querySelector("h3")?.textContent;
+	const nextRead = (n: number) => act(async () => {
+		while (reads < n) await Bun.sleep(1);
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} followMs={20} />));
+	expect(title()).toContain("approved");
+	await nextRead(2);
+	expect(title()).toContain("running");
+	expect(cardButton("Stop")).toBeDefined();
+	await nextRead(3);
+	expect(cardButton("Stop")).toBeDefined();
+	cardButton("Stop")?.focus();
+	await nextRead(4);
+	expect(title()).toContain("failed");
+	expect(document.activeElement === container.querySelector("article")).toBe(true);
+	expect(cardButton("Stop")).toBeUndefined();
+	await act(async () => Bun.sleep(60));
+	expect(reads).toBe(4);
+});
+
+test("Stop on a followed card ends the reads and keeps the focus on the card", async () => {
+	let reads = 0;
+	globalThis.fetch = Object.assign(
+		async (_input: unknown, init?: RequestInit) => {
+			if (init?.method === "POST") return Response.json({ status: "stopped" });
+			reads++;
+			return Response.json({ ...ACTION, state: "running" });
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} followMs={20} />));
+	cardButton("Stop")?.focus();
+	await act(async () => cardButton("Stop")?.click());
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
+	expect(document.activeElement === container.querySelector("article")).toBe(true);
+	const after = reads;
+	await act(async () => Bun.sleep(80));
+	expect(reads).toBe(after);
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
 });
 
 test("a public lookup card with a hidden character shows only the alert and Decline", async () => {
