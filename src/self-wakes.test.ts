@@ -1,18 +1,24 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { makeAsks } from "./asks.ts";
 import { wireDelivery } from "./boot/delivery.ts";
-import { appAddress } from "./conversation-address.ts";
+import { appAddress, parseAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import type { ConversationAddress } from "./conversation-address.ts";
 import { delegationWake } from "./delegation-lifecycle.ts";
 import type { Message } from "./message.ts";
 import type { Runtime } from "./runtime.ts";
 import { SELF_WAKE_LIMIT } from "./self-wakes.ts";
-import { tmpDb } from "./testkit.ts";
+import { HeadlessSink, tmpDb } from "./testkit.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
 import { makeWatches } from "./watches.ts";
+
+const ROLL = {
+	model: "zai/m",
+	thinking: "medium",
+	providers: { zai: { kind: "openai-compatible", baseUrl: "https://example.com", auth: "zai" } },
+} as never;
 
 const closers: (() => void)[] = [];
 afterEach(() => {
@@ -26,7 +32,7 @@ function rig(address: ConversationAddress = appAddress("loop"), path = tmpDb()) 
 	const asks = makeAsks(store.db, () => new Date());
 	let now = Date.parse("2026-12-27T10:00:00Z");
 	const watches = makeWatches(store.db, () => new Date(now));
-	const admitted = new Set<number>();
+	const admitted = new Set<string>();
 	const turns: string[] = [];
 	let onTurn: (text: string) => void = () => {};
 	const begin = (message: Message) => {
@@ -39,9 +45,9 @@ function rig(address: ConversationAddress = appAddress("loop"), path = tmpDb()) 
 		accepting: () => true,
 		markOutside: () => {},
 		emitConversationHistory: () => {},
-		isAdmitted: (_id: string, _message: string, seq?: number) => seq !== undefined && admitted.has(seq),
-		submitPersisted: (_conv: unknown, message: Message, _sink: unknown, seq: number) => {
-			admitted.add(seq);
+		isAdmitted: (id: string, _message: string, seq?: number) => admitted.has(`${id}#${seq}`),
+		submitPersisted: (to: { id: string }, message: Message, _sink: unknown, seq: number) => {
+			admitted.add(`${to.id}#${seq}`);
 			return begin(message);
 		},
 		submit: (to: { id: string }, message: Message) => {
@@ -100,8 +106,8 @@ function rig(address: ConversationAddress = appAddress("loop"), path = tmpDb()) 
 				await observer.observe();
 			}
 		},
-		say: (text: string, goblinOrigin?: string) => {
-			store.append(conv.id, [{
+		say: (text: string, goblinOrigin?: string, into = conv.id) => {
+			store.append(into, [{
 				id: crypto.randomUUID(),
 				role: "user",
 				parts: [{ type: "text", text }],
@@ -171,6 +177,45 @@ describe("a chat that wakes itself", () => {
 		expect(again.asks.listOpen(again.conv.id)).toHaveLength(1);
 		again.say("go on");
 		expect(again.turns).toContain(`child-${SELF_WAKE_LIMIT}`);
+	});
+
+	test("the pause follows the main chat into a new conversation", () => {
+		const path = tmpDb();
+		const seeded = openStore(path);
+		const main = seeded.rollApp(ROLL);
+		seeded.close();
+		const parsed = parseAddress(main.id);
+		if (parsed?.kind !== "app") throw new Error("main chat is not an app chat");
+		const r = rig(parsed, path);
+		expect(r.conv.id).toBe(main.id);
+		for (let i = 0; i <= SELF_WAKE_LIMIT; i++) r.develop(`child-${i}`, "agent");
+		const next = r.store.rollApp(ROLL);
+		r.delivery.dispatcher.pump();
+		r.delivery.dispatcher.record({ sourceKey: "later", conversationId: next.id, kind: "agent", text: "later", facts: {}, origin: "test" });
+		expect(r.turns).toHaveLength(SELF_WAKE_LIMIT);
+		expect(r.asks.listOpen(next.id)).toHaveLength(1);
+		expect(r.pushed).toHaveLength(1);
+
+		r.say("go on", undefined, next.id);
+		expect(r.turns).toHaveLength(SELF_WAKE_LIMIT + 2);
+		expect(r.turns.filter((t) => t.includes(`child-${SELF_WAKE_LIMIT}`))).toHaveLength(1);
+		expect(r.asks.listOpen(next.id)).toEqual([]);
+		for (let i = 0; i < SELF_WAKE_LIMIT; i++) r.develop(`more-${i}`, "agent");
+		expect(r.turns).toHaveLength(2 * SELF_WAKE_LIMIT);
+		expect(r.asks.listOpen(next.id)).toHaveLength(1);
+	});
+
+	test("a result held in a Telegram chat lands after the operator writes in its next conversation", () => {
+		const r = rig({ kind: "dm", chatId: 1 });
+		r.delivery.wakeDeps.delivery = () => new HeadlessSink();
+		for (let i = 0; i <= SELF_WAKE_LIMIT; i++) r.develop(`child-${i}`, "agent");
+		const other = r.store.resolve({ kind: "dm", chatId: 12 }, "/w");
+		r.say("someone else's chat", undefined, other.id);
+		expect(r.turns).toHaveLength(SELF_WAKE_LIMIT);
+		const next = r.store.rollDm(1, "/w");
+		r.say("go on", undefined, next.id);
+		expect(r.turns).toHaveLength(SELF_WAKE_LIMIT + 1);
+		expect(r.asks.listOpen(r.conv.id)).toEqual([]);
 	});
 
 	test("a Telegram chat gets the question as a message", () => {

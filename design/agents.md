@@ -211,7 +211,9 @@ Tools And Connectors). Behavior lives in `src/agent/tools/watch.ts`,
   delegations start. At `SELF_WAKE_LIMIT` in
   [`src/self-wakes.ts`](../src/self-wakes.ts) it stops, asks the operator
   once if it may continue, and holds the next wake. Any operator message in
-  the chat starts the count again and lets the held wake in. Program runs
+  the chat starts the count again and lets the held wake in. The count, the
+  question and the held wake follow the chat into a new conversation; only
+  opening one does not start the count again. Program runs
   and repeating reminders do not count and do not reset it; handovers have
   their own limit; an operator's own action (a desktop handed back, a
   submitted secret, a stopped delegation) always wakes the chat.

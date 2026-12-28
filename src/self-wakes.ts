@@ -1,5 +1,7 @@
 import type { Asks } from "./asks.ts";
 import { noticeMessage } from "./app-approvals.ts";
+import { formatAddress, parseAddress } from "./conversation-address.ts";
+import { appRollDestinationOf } from "./conversation-app-rolling.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { log } from "./log.ts";
 
@@ -16,9 +18,24 @@ export function pauseQuestion(limit: number): string {
 }
 
 interface ChatCount {
+	conversation_id: string;
 	count: number;
 	counted_seq: number;
 	ask_id: number | null;
+}
+
+const NO_DM = "";
+
+function dmOf(conversationId: string): string {
+	const address = parseAddress(conversationId);
+	return address?.kind === "dm" || address?.kind === "rolling"
+		? formatAddress({ kind: "dm", chatId: address.chatId })
+		: NO_DM;
+}
+
+function sameChat(column: string): string {
+	return `(${appRollDestinationOf(column)} = ${appRollDestinationOf("?1")}
+		OR (?2 <> '${NO_DM}' AND (${column} = ?2 OR ${column} GLOB ?2 || ':*')))`;
 }
 
 export interface SelfWakes {
@@ -42,9 +59,13 @@ export function makeSelfWakes(deps: {
 			ask_id INTEGER
 		)
 	`);
-	const select = db.query<ChatCount, [string]>(
-		"SELECT count, counted_seq, ask_id FROM self_wakes WHERE conversation_id = ?",
-	);
+	const select = db.query<ChatCount, [string, string]>(`
+		SELECT w.conversation_id, w.count, w.counted_seq, w.ask_id FROM self_wakes w
+		JOIN conversations c ON c.id = w.conversation_id
+		WHERE ${sameChat("w.conversation_id")}
+		ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1
+	`);
+	const dropMoved = db.query<null, [string, string]>("DELETE FROM self_wakes WHERE conversation_id = ?1 AND ?1 <> ?2");
 	const save = db.query<null, [string, number, number, number | null]>(`
 		INSERT INTO self_wakes (conversation_id, count, counted_seq, ask_id) VALUES (?1, ?2, ?3, ?4)
 		ON CONFLICT(conversation_id) DO UPDATE SET count = ?2, counted_seq = ?3, ask_id = ?4
@@ -55,16 +76,27 @@ export function makeSelfWakes(deps: {
 		AND json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.message.metadata.goblinOrigin') IS NULL
 		LIMIT 1
 	`);
+	const newerChats = db.query<{ id: string }, [string, string, string]>(`
+		SELECT c.id FROM conversations c, conversations counted
+		WHERE counted.id = ?3 AND c.id <> ?3 AND c.created_at >= counted.created_at AND ${sameChat("c.id")}
+	`);
+
+	function spokeSince(conversationId: string, row: ChatCount): boolean {
+		if (operatorSpoke.get(row.conversation_id, row.counted_seq) !== null) return true;
+		return newerChats
+			.all(conversationId, dmOf(conversationId), row.conversation_id)
+			.some(({ id }) => operatorSpoke.get(id, 0) !== null);
+	}
 
 	function current(conversationId: string): ChatCount {
-		const row = select.get(conversationId);
-		if (row === null) return { count: 0, counted_seq: 0, ask_id: null };
-		if (operatorSpoke.get(conversationId, row.counted_seq) === null) return row;
+		const row = select.get(conversationId, dmOf(conversationId));
+		if (row === null) return { conversation_id: conversationId, count: 0, counted_seq: 0, ask_id: null };
+		if (!spokeSince(conversationId, row)) return row;
 		if (row.ask_id !== null) {
 			asks.close(row.ask_id, "tap");
 			log.info("chat may wake itself again — the operator wrote", { conversation: conversationId, ask: row.ask_id });
 		}
-		return { count: 0, counted_seq: row.counted_seq, ask_id: null };
+		return { ...row, count: 0, ask_id: null };
 	}
 
 	return {
@@ -74,6 +106,7 @@ export function makeSelfWakes(deps: {
 				const chat = current(conversationId);
 				if (chat.count < limit) {
 					const result = wake();
+					dropMoved.run(chat.conversation_id, conversationId);
 					save.run(conversationId, chat.count + 1, store.lastSeq(conversationId) ?? 0, null);
 					return { woke: true, result };
 				}
@@ -81,7 +114,7 @@ export function makeSelfWakes(deps: {
 					const question = pauseQuestion(limit);
 					const ask = asks.openRequired({ conversationId, question });
 					store.append(conversationId, [noticeMessage(question)]);
-					save.run(conversationId, chat.count, chat.counted_seq, ask.id);
+					save.run(chat.conversation_id, chat.count, chat.counted_seq, ask.id);
 					asked = { id: ask.id, question };
 					log.warn("chat stopped waking itself — asked the operator", {
 						conversation: conversationId,
