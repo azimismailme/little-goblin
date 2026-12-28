@@ -400,7 +400,12 @@ export class MemoryQueue {
 	}
 
 	cancelConversation(conversationId: string): number {
-		return this.withdraw((doc) => doc.conversationId === conversationId);
+		return this.cancelConversations([conversationId]);
+	}
+
+	cancelConversations(conversationIds: readonly string[]): number {
+		const cancelled = new Set(conversationIds);
+		return cancelled.size === 0 ? 0 : this.withdraw((doc) => cancelled.has(doc.conversationId));
 	}
 
 	// An edit deleted the exchanges at and after anchorSeq: their queued

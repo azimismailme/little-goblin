@@ -612,9 +612,7 @@ export async function handleConversationsRoute(
 				memoryExcluded: parsed.data.memoryExcluded,
 			});
 			if (parsed.data.memoryExcluded) {
-				for (const chat of [convId.id, ...store.programRunChats(convId.id)]) {
-					cancelled += store.memoryQueue.cancelConversation(chat);
-				}
+				cancelled = store.memoryQueue.cancelConversations([convId.id, ...store.programRunChats(convId.id)]);
 			}
 			log.info(
 				parsed.data.memoryExcluded
