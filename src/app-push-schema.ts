@@ -36,7 +36,7 @@ export function ensureAppPushSchema(db: Database): void {
 				conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
 				body TEXT NOT NULL,
 				seq INTEGER NOT NULL,
-				failures INTEGER NOT NULL DEFAULT 0,
+				sends INTEGER NOT NULL DEFAULT 0,
 				missed TEXT,
 				due_at TEXT NOT NULL
 			)`);

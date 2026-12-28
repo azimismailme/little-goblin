@@ -826,6 +826,22 @@ describe("a stored notice push", () => {
 		next.stop();
 	});
 
+	test("is sent at most twice when the process dies during each send", async () => {
+		const r = owedRig(() => new Promise<SendResult>(() => {}));
+		await r.push.register(SUBSCRIPTION, null);
+		r.owe();
+		void r.push.sendOwedNotices();
+		await flush();
+		for (let i = 0; i < 3; i++) {
+			r.pass(MINUTE);
+			const next = r.start();
+			void next.sendOwedNotices();
+			await flush();
+		}
+		expect(r.bodies).toHaveLength(2);
+		expect(r.left()).toBe(0);
+	});
+
 	test("that was refused is sent again a minute later, also by the next process", async () => {
 		const r = owedRig((attempt) => (attempt === 1 ? refuse() : Promise.resolve(OK)));
 		await r.push.register(SUBSCRIPTION, null);

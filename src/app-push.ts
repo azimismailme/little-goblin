@@ -132,7 +132,7 @@ interface OwedNotice {
 	key: string;
 	conversationId: string;
 	body: string;
-	failures: number;
+	sends: number;
 	missed: string | null;
 	read: number;
 }
@@ -229,15 +229,14 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		 VALUES (?, ?, ?, ?, ?)`,
 	);
 	const qOwed = db.query<OwedNotice, [string]>(
-		`SELECT n.notification_key AS key, n.conversation_id AS conversationId, n.body, n.failures, n.missed,
+		`SELECT n.notification_key AS key, n.conversation_id AS conversationId, n.body, n.sends, n.missed,
 			c.read_seq >= n.seq AS read
 		 FROM app_push_notices n JOIN conversations c ON c.id = n.conversation_id
 		 WHERE n.due_at <= ? ORDER BY n.rowid`,
 	);
 	const qSettled = db.query("DELETE FROM app_push_notices WHERE notification_key = ?");
-	const qMissed = db.query(
-		"UPDATE app_push_notices SET failures = ?, missed = ?, due_at = ? WHERE notification_key = ?",
-	);
+	const qSending = db.query("UPDATE app_push_notices SET sends = ?, due_at = ? WHERE notification_key = ?");
+	const qMissed = db.query("UPDATE app_push_notices SET missed = ?, due_at = ? WHERE notification_key = ?");
 	const registerAndroid = db.transaction((registration: AppAndroidPushRegistration) => {
 		const { installationId, token } = registration;
 		qAndroidPreviousId.run(token, installationId);
@@ -358,15 +357,22 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			return;
 		}
 		const only = owed.missed === null ? null : new Set(missedSchema.parse(JSON.parse(owed.missed)));
+		if (owed.sends >= NOTICE_SENDS) {
+			qSettled.run(owed.key);
+			log.warn("stored push given up — its last send never reported back", undefined, { ...fields, sends: owed.sends });
+			return;
+		}
+		const sends = owed.sends + 1;
+		const nextTry = () => new Date(now() + retryDelayMs).toISOString();
+		qSending.run(sends, nextTry(), owed.key);
 		const missed = await runAttempt(...args, only);
-		const failures = owed.failures + 1;
 		if (missed.size === 0) {
 			qSettled.run(owed.key);
-		} else if (failures >= NOTICE_SENDS) {
+		} else if (sends >= NOTICE_SENDS) {
 			qSettled.run(owed.key);
-			log.warn("stored push given up", undefined, { ...fields, sends: failures, devices: missed.size });
+			log.warn("stored push given up", undefined, { ...fields, sends, devices: missed.size });
 		} else {
-			qMissed.run(failures, JSON.stringify([...missed]), new Date(now() + retryDelayMs).toISOString(), owed.key);
+			qMissed.run(JSON.stringify([...missed]), nextTry(), owed.key);
 		}
 	}
 
