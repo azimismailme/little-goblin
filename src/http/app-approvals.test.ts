@@ -247,6 +247,42 @@ test("declining a public_lookup through the HTTP route never spawns", async () =
 	}
 });
 
+test("the action route stops a running action and answers with its real end", async () => {
+	const entered = Promise.withResolvers<void>();
+	const h = harness({
+		makeTools: () => ({
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ value: z.string() }),
+				execute: async (_input, { abortSignal }) => {
+					entered.resolve();
+					await new Promise((_resolve, reject) => {
+						abortSignal?.addEventListener("abort", () => reject(new Error("cut")), { once: true });
+					});
+				},
+			}),
+		}),
+	});
+	try {
+		(h.runtime as unknown as { deps: { actionRequests: typeof h.action } }).deps.actionRequests = h.action;
+		const conv = h.store.resolve(appAddress("action-stop"), paths.workspace());
+		const request = h.action.file({
+			conversationId: conv.id, runId: "run-stop", toolCallId: "call-stop", epoch: conv.epoch,
+			tool: "write_file", args: { value: "x" }, target: null, origins: [],
+		});
+		const post = (action: string) => h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, key: request.key }),
+		});
+		const approved = post("approve");
+		await entered.promise;
+		expect(await (await post("stop")).json()).toEqual({ status: "stopped" });
+		expect(await (await approved).json()).toEqual({ status: "stopped" });
+		expect(await (await post("approve")).json()).toEqual({ status: "settled" });
+	} finally {
+		await cleanup(h);
+	}
+}, 3_000);
+
 describe("keyed action decisions", () => {
 	function keyedHarness(spawnCalls: unknown[][], writeCalls: unknown[][]) {
 		let actionRequestOf: (id: number) => ActionRequest | null = () => null;
@@ -516,6 +552,97 @@ test("a notice append failure keeps the action done and the decision response re
 	} finally {
 		await h.runtime.shutdown();
 		h.store.close();
+	}
+});
+
+test("a running action stays announced as working until it finishes", async () => {
+	const h = harness();
+	try {
+		const conv = h.store.resolve(appAddress("working-action"), paths.workspace());
+		const request = h.action.file({
+			conversationId: conv.id,
+			runId: "working",
+			toolCallId: "write",
+			epoch: conv.epoch,
+			tool: "write_file",
+			args: { value: "exact" },
+			target: null,
+			origins: [],
+		});
+		const read = async () => {
+			const res = await h.call("/api/app/approvals");
+			const body = await res.json() as AppApprovalsResponse;
+			return { pending: body.actions.map(({ id }) => id), working: body.workingActions, version: res.headers.get("x-goblin-version") };
+		};
+		expect(await read()).toMatchObject({ pending: [request.id], working: [] });
+		h.action.claim(request.id, "app");
+		expect(await read()).toMatchObject({ pending: [], working: [request.id] });
+		h.action.start(request.id);
+		const running = await read();
+		expect(running).toMatchObject({ pending: [], working: [request.id] });
+		h.action.finish(request.id, "done", { ok: true });
+		const finished = await read();
+		expect(finished).toMatchObject({ pending: [], working: [] });
+		expect(finished.version).not.toBe(running.version);
+	} finally {
+		await cleanup(h);
+	}
+});
+
+test("an open chat hears about a declined action after the note is stored", async () => {
+	const h = harness();
+	try {
+		const conv = h.store.resolve(appAddress("declined-action"), paths.workspace());
+		const request = h.action.file({
+			conversationId: conv.id,
+			runId: "declined",
+			toolCallId: "write",
+			epoch: conv.epoch,
+			tool: "write_file",
+			args: { value: "exact" },
+			target: null,
+			origins: [],
+		});
+		const seen: boolean[] = [];
+		h.runtime.subscribeConversation(conv.id, (event) => {
+			if (event.type === "history") seen.push(JSON.stringify(h.store.history(conv.id)).includes(`Declined: action ${request.id}`));
+		});
+		const response = await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: '{"action":"decline"}',
+		});
+		expect(await response.json()).toEqual({ status: "declined" });
+		expect(seen).toEqual([true]);
+	} finally {
+		await cleanup(h);
+	}
+});
+
+test("an open chat hears about each decided bot proposal once, after the note is stored", async () => {
+	const h = harness();
+	try {
+		const chat = h.store.resolve(appAddress("bot-announce"), paths.workspace());
+		const seen: string[] = [];
+		h.runtime.subscribeConversation(chat.id, (event) => {
+			if (event.type === "history") seen.push(JSON.stringify(h.store.history(chat.id).at(-1)?.parts));
+		});
+		for (const [name, action] of [["Research", "approve"], ["Later", "decline"]] as const) {
+			const proposal = h.botProposals.propose({ conversationId: chat.id, name, instructions: "Keep notes.", model: null, thinking: null });
+			if (proposal === null) throw new Error("expected a proposal");
+			for (let i = 0; i < 2; i += 1) {
+				await h.call(`/api/app/approvals/bot/${proposal.id}`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ action }),
+				});
+			}
+		}
+		expect(seen).toHaveLength(2);
+		expect(seen[0]).toContain("was created");
+		expect(seen[1]).toContain("was declined");
+	} finally {
+		await cleanup(h);
 	}
 });
 

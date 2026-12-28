@@ -20,6 +20,8 @@ import type { Config } from "./config-schema.ts";
 import { noteSourceBytes, openNotes } from "./notes.ts";
 import { makeAsks } from "./asks.ts";
 import { ASK_DISMISSALS_PART } from "./ask-dismissals.ts";
+import { noticeMessage } from "./app-approvals.ts";
+import { appMediaSink, composeTurnSinks } from "./app-media.ts";
 import { noteTool } from "./agent/tools/note.ts";
 import { bashDeclarationWorkdir, conversationWorkdir } from "./conversation-workdir.ts";
 import { applyProjectRetirement, previewProjectRetirement } from "./project-retirement.ts";
@@ -30,6 +32,7 @@ import { INSERTS_PART } from "./agent/turn-inserts.ts";
 import { systemPromptFor } from "./agent/prompt.ts";
 import { toolNames } from "./agent/tools/mod.ts";
 import { bashTool } from "./agent/tools/bash.ts";
+import { mailTool } from "./agent/tools/mail.ts";
 import { readFileTool } from "./agent/tools/read.ts";
 import { sendFileTool } from "./agent/tools/send.ts";
 import { withScript } from "./agent/tools/script.ts";
@@ -37,7 +40,7 @@ import { parseConfig } from "./config.ts";
 import { memoryConfigSchema } from "./config-schema.ts";
 import { captureConversationSettings, openStore } from "./conversation.ts";
 import { appAddress } from "./conversation-address.ts";
-import { setLogFile } from "./log.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
 import { forgetDocument } from "./memory/forget.ts";
 import type { HindsightClient } from "./memory/hindsight.ts";
 import { Reviewer } from "./reviewer.ts";
@@ -2770,19 +2773,29 @@ describe("turn authority", () => {
 	test("a throwing sink still gets exactly one onDone", async () => {
 		const r = rig();
 		let calls = 0;
-		submit(r, "hi", {
-			delivery: "headless",
-			onTextDelta() {},
-			onReasoningDelta() {},
-			onToolCall() {},
-			onDone() {
-				calls++;
-				throw new Error("sink blew up");
-			},
-		});
-		await waitUntil(() => calls >= 1, "onDone called");
-		await drain(r);
+		const lines: string[] = [];
+		setLogWriter((_path, line) => void lines.push(line));
+		setLogFile("capture");
+		try {
+			submit(r, "hi", {
+				delivery: "headless",
+				onTextDelta() {},
+				onReasoningDelta() {},
+				onToolCall() {},
+				onDone() {
+					calls++;
+					throw new Error("sink blew up");
+				},
+			});
+			await waitUntil(() => calls >= 1, "onDone called");
+			await drain(r);
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
 		expect(calls).toBe(1);
+		const failed = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter(({ msg }) => msg === "sink onDone failed");
+		expect(failed).toEqual([expect.objectContaining({ conversation: r.conv.id, error: "sink blew up" })]);
 		r.store.close();
 	});
 });
@@ -3708,6 +3721,37 @@ describe("cache stability", () => {
 		expect(rejected).toMatchObject({ tool: "read_file", arg: "{}" });
 		expect(String(rejected?.error)).toContain("path");
 		expect(lines.find((l) => l.msg === "turn completed")?.finish).toBe("stop");
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
+	test.each([
+		["accepted", { action: "send", to: ["a@example.com"], subject: "zanzibar", body: "zanzibar" }, "tool call"],
+		["refused", { action: "send", to: "a@example.com", subject: "zanzibar", body: "zanzibar" }, "tool call rejected"],
+	] as const)("a mail call that is %s keeps the draft out of the log", async (_name, input, msg) => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "mail", input }] },
+			{ kind: "reply", parts: [{ type: "text", text: "ok" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 1000 },
+			tools: {
+				mail: mailTool({
+					requestDraft: async () => ({ queued: 1, status: "waiting" }),
+					withdrawDraft: async (id) => ({ cancelled: id, status: "cancelled" }),
+					waitingDrafts: () => ({ drafts: [] }),
+				}),
+			},
+		});
+		const lines = await capturedLog(async () => {
+			const sink = submit(r, "draft a mail");
+			expect(await sink.done).toEqual({ kind: "completed" });
+		});
+		expect(lines.find((l) => l.msg === msg)).toMatchObject({ tool: "mail", arg: "[omitted]" });
+		expect(JSON.stringify(lines)).not.toContain("zanzibar");
+		expect(JSON.stringify(lines)).not.toContain("a@example.com");
 		await r.runtime.shutdown();
 		r.store.close();
 	});
@@ -4841,6 +4885,256 @@ describe("steering", () => {
 		expect(detail[2]!.message.parts.filter((part) => part.type === "step-start")).toHaveLength(2);
 		expect(detail[2]!.anchorSeq).toBe(detail[1]!.seq);
 		r.store.close();
+	});
+
+	describe("a later prompt starts with every byte of the one before it", () => {
+		const probeCall = (extra: object = {}): ScriptCall =>
+			({ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }], ...extra }) as ScriptCall;
+		const answer = (text: string): ScriptCall => ({ kind: "reply", parts: [{ type: "text", text }] });
+		const promptsOf = (script: ReturnType<typeof sdkScript>) =>
+			script.callOptions().map((options) => (JSON.parse(options) as { prompt: unknown[] }).prompt);
+		const expectExtends = (prompts: unknown[][], from = 1) => {
+			for (let i = from; i < prompts.length; i++) {
+				const last = prompts[i - 1]!;
+				expect(JSON.stringify(prompts[i]!.slice(0, last.length))).toBe(JSON.stringify(last));
+			}
+		};
+		const probeTool = (execute: () => Promise<string> | string, description = "probe") => ({
+			probe: defineTool({ description, input: z.object({}), execute: async () => await execute() }),
+		});
+		const failedFold = {
+			compaction: {
+				modelRef: () => "m",
+				contextWindow: () => 8_000,
+				summarize: async () => {
+					throw new Error("summarizer down");
+				},
+			},
+		};
+
+		for (const toolsInInput of [false, true]) {
+			const route = toolsInInput ? "tools in the input" : "tools resent";
+
+			test(`${route}: a notice that lands during a turn, then a steer`, async () => {
+				const script = sdkScript();
+				script.script(probeCall(), answer("done"), answer("next"), answer("last"));
+				let steer: RecordingSink | undefined;
+				const r = rig({
+					script,
+					step: { toolsInInput, contextWindow: 256_000 },
+					tools: probeTool(() => {
+						r.store.append(r.conv.id, [noticeMessage("Reminder: water the plants")]);
+						steer = submit(r, "also do this");
+						return "ok";
+					}),
+				});
+				try {
+					expect(await submit(r, "start").done).toEqual({ kind: "completed" });
+					expect(await steer!.done).toEqual({ kind: "completed" });
+					await drain(r);
+					expect(await submit(r, "continue").done).toEqual({ kind: "completed" });
+					expect(await submit(r, "and again").done).toEqual({ kind: "completed" });
+					const prompts = promptsOf(script);
+					expect(prompts).toHaveLength(4);
+					expect(JSON.stringify(prompts[1])).not.toContain("water the plants");
+					expectExtends(prompts);
+					const next = JSON.stringify(prompts[2]);
+					expect(next.split("water the plants")).toHaveLength(2);
+					expect(next.indexOf("water the plants")).toBeGreaterThan(next.indexOf("done"));
+				} finally {
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+
+			test(`${route}: a notice behind a queued message stays in front of the reply that saw it`, async () => {
+				const gate = deferred<void>();
+				const entered = deferred<void>();
+				const script = sdkScript();
+				script.script(
+					{ kind: "hold", parts: [{ type: "text", text: "first answer" }], gate: gate.promise, entered: () => entered.resolve() },
+					answer("second answer"),
+					answer("third answer"),
+					answer("fourth answer"),
+				);
+				const r = rig({ script, step: { toolsInInput, contextWindow: 256_000 } });
+				try {
+					const first = submit(r, "one");
+					await entered.promise;
+					const second = submit(r, "two");
+					r.store.append(r.conv.id, [noticeMessage("Reminder: water the plants")]);
+					gate.resolve();
+					expect(await first.done).toEqual({ kind: "completed" });
+					expect(await second.done).toEqual({ kind: "completed" });
+					expect(await submit(r, "three").done).toEqual({ kind: "completed" });
+					expect(await submit(r, "four").done).toEqual({ kind: "completed" });
+					const prompts = promptsOf(script);
+					expect(prompts).toHaveLength(4);
+					expect(JSON.stringify(prompts[1])).toContain("water the plants");
+					expectExtends(prompts);
+				} finally {
+					gate.resolve();
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+
+			test(`${route}: a notice that lands before a turn resumes`, async () => {
+				const script = sdkScript();
+				script.script(
+					probeCall(),
+					probeCall({ usage: { input: 5_000, output: 1 } }),
+					answer("done"),
+					answer("next"),
+				);
+				let calls = 0;
+				const r = rig({
+					script,
+					step: { toolsInInput, contextWindow: 8_000 },
+					deps: failedFold,
+					tools: probeTool(() => {
+						if (++calls === 1) return "ok";
+						r.store.append(r.conv.id, [noticeMessage("Reminder: water the plants")]);
+						return "y".repeat(30_000);
+					}),
+				});
+				try {
+					seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+					expect(await submit(r, "start").done).toEqual({ kind: "completed" });
+					await drain(r);
+					expect(await submit(r, "continue").done).toEqual({ kind: "completed" });
+					const prompts = promptsOf(script);
+					expect(prompts).toHaveLength(4);
+					expect(JSON.stringify(prompts[2])).not.toContain("water the plants");
+					expectExtends(prompts);
+					const next = JSON.stringify(prompts[3]);
+					expect(next.split("water the plants")).toHaveLength(2);
+				} finally {
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+
+			test(`${route}: a message sent while a turn resumes joins after the work already done`, async () => {
+				const script = sdkScript();
+				script.script(
+					probeCall(),
+					probeCall({ usage: { input: 5_000, output: 1 } }),
+					answer("done"),
+					answer("next"),
+				);
+				let calls = 0;
+				let joined: RecordingSink | undefined;
+				const r = rig({
+					script,
+					step: { toolsInInput, contextWindow: 8_000 },
+					deps: {
+						compaction: {
+							...failedFold.compaction,
+							summarize: async () => {
+								if (joined === undefined) {
+									r.store.append(r.conv.id, [noticeMessage("Reminder: water the plants")]);
+									joined = submit(r, "sent while it resumes");
+								}
+								throw new Error("summarizer down");
+							},
+						},
+					},
+					tools: probeTool(() => (++calls === 1 ? "ok" : "y".repeat(30_000))),
+				});
+				try {
+					seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+					expect(await submit(r, "start").done).toEqual({ kind: "completed" });
+					expect(await joined!.done).toEqual({ kind: "completed" });
+					await drain(r);
+					expect(await submit(r, "continue").done).toEqual({ kind: "completed" });
+					const prompts = promptsOf(script);
+					expect(prompts).toHaveLength(4);
+					const resumed = JSON.stringify(prompts[2]);
+					expect(resumed.indexOf("sent while it resumes")).toBeGreaterThan(resumed.lastIndexOf("tool-result"));
+					expect(resumed).not.toContain("water the plants");
+					expectExtends(prompts);
+					expect(JSON.stringify(prompts[3]).split("sent while it resumes")).toHaveLength(2);
+					expect(JSON.stringify(prompts[3]).split("water the plants")).toHaveLength(2);
+				} finally {
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+
+			test(`${route}: a captioned file sent to an app chat`, async () => {
+				const home = useHome("goblin-rt-media-");
+				const file = join(home, "cat.png");
+				await Bun.write(file, "png");
+				const script = sdkScript();
+				script.script(probeCall(), answer("done"), answer("next"));
+				const recorder = new RecordingSink();
+				const media = (): TurnSink =>
+					composeTurnSinks(recorder, appMediaSink(r.conv.id, {
+						append: (messages, opts) => r.store.append(r.conv.id, messages, opts),
+					}));
+				const sink = { current: null as TurnSink | null };
+				const r = rig({
+					script,
+					addr: appAddress("media"),
+					step: { toolsInInput, contextWindow: 256_000 },
+					tools: probeTool(async () => {
+						await sink.current!.onFile!({ path: file, filename: "cat.png", caption: "a red cat" }, "call-1");
+						return "sent";
+					}),
+				});
+				try {
+					sink.current = media();
+					submit(r, "draw a cat", sink.current);
+					expect(await recorder.done).toEqual({ kind: "completed" });
+					await drain(r);
+					expect(await submit(r, "continue").done).toEqual({ kind: "completed" });
+					expect(JSON.stringify(r.store.history(r.conv.id))).toContain("a red cat");
+					const prompts = promptsOf(script);
+					expect(prompts).toHaveLength(3);
+					expectExtends(prompts);
+					expect(JSON.stringify(prompts[2])).not.toContain("a red cat");
+				} finally {
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+		}
+
+		test("a tool change waiting to be stored when the turn resumes", async () => {
+			const script = sdkScript();
+			script.script(
+				answer("hello"),
+				probeCall(),
+				probeCall({ usage: { input: 5_000, output: 1 } }),
+				answer("done"),
+				answer("next"),
+			);
+			let description = "probe v1";
+			let calls = 0;
+			const r = rig({
+				script,
+				step: { toolsInInput: true, contextWindow: 8_000 },
+				deps: failedFold,
+				makeTools: () => probeTool(() => (++calls === 1 ? "ok" : "y".repeat(30_000)), description),
+			});
+			try {
+				seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+				expect(await submit(r, "hi").done).toEqual({ kind: "completed" });
+				await drain(r);
+				description = "probe v2";
+				expect(await submit(r, "start").done).toEqual({ kind: "completed" });
+				await drain(r);
+				expect(await submit(r, "continue").done).toEqual({ kind: "completed" });
+				const prompts = promptsOf(script);
+				expect(prompts).toHaveLength(5);
+				expect(JSON.stringify(prompts[1]).split("probe v2")).toHaveLength(2);
+				expectExtends(prompts);
+			} finally {
+				await r.runtime.shutdown();
+				r.store.close();
+			}
+		});
 	});
 
 	test("toolsInInput steer replay keeps the old request prefix across a tool-description edit", async () => {

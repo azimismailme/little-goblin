@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { log } from "../log.ts";
 import type { FunctionTool, ToolOutput } from "../tool.ts";
-import { toolLogArgument } from "./tool-policy.ts";
+import { rejectedCallLogError, toolLogArgument } from "./tool-policy.ts";
 
 export type McpContent =
 	| { type: "text"; text: string }
@@ -76,7 +76,7 @@ export async function settleToolCall(input: {
 			conversation: convId,
 			tool: name,
 			arg: toolLogArgument(name, args),
-			error: errorText.slice(0, 300),
+			error: rejectedCallLogError(name, args, errorText),
 		});
 		return {
 			response: { content: [{ type: "text", text: errorText }], isError: true },

@@ -9,7 +9,7 @@ export function useKeyboard({
 	busy,
 	pickersOpen,
 }: {
-	focusRef: RefObject<{ focus(): void } | null>;
+	focusRef: RefObject<{ focus(caret?: "end"): void } | null>;
 	// Bumped by the caller when the composer should grab focus (the
 	// "New conversation" click) — covers the already-mounted case that
 	// an autoFocus attribute can't.
@@ -23,7 +23,7 @@ export function useKeyboard({
 	pickersOpen: boolean;
 }) {
 	useEffect(() => {
-		if ((focusSignal ?? 0) > 0) focusRef.current?.focus();
+		if ((focusSignal ?? 0) > 0) focusRef.current?.focus("end");
 	}, [focusSignal, focusRef]);
 
 	// Focus stealing (`stealFocus`, the thread view): on mount, at every

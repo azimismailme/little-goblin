@@ -531,7 +531,7 @@ export function decideBotApproval(token: string | null, id: number, action: "app
 export async function decideActionApproval(
 	token: string | null,
 	id: number,
-	action: "approve" | "decline",
+	action: "approve" | "decline" | "stop",
 	binding?: { key: string | null; brief?: string },
 ): Promise<AppActionDecisionResponse> {
 	try {

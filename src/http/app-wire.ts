@@ -181,6 +181,7 @@ export interface AppMessageList {
 	/** Set while entries older than `start` remain — feed back as
 	 *  `?before=` for the next page up. */
 	olderCursor: string | null;
+	throughSeq?: number;
 	ratings: AppRatedReply[];
 	rateableMessageIds: string[];
 	/** Fold pointers as transcript marks, oldest first — each renders a
@@ -622,6 +623,7 @@ export interface AppApprovalsResponse {
 	mail: AppMailDraft[];
 	bots: AppBotProposal[];
 	actions: AppActionRequest[];
+	workingActions: number[];
 	/** IANA zone the scheduler evaluates crons in — cards show it. */
 	serverTimeZone: string;
 }
@@ -899,7 +901,7 @@ export interface AppActionRequest {
 }
 
 export interface AppActionDecisionResponse {
-	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "declined" | "mismatch";
+	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "stopped" | "declined" | "mismatch";
 	outcome?: unknown;
 }
 

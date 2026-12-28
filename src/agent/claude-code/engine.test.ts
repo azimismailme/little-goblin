@@ -555,6 +555,20 @@ describe("driveClaude — steers fold mid-turn (#582)", () => {
 		expect(outcome.usage?.outputTokens).toBe(62);
 	});
 
+	test("a follow-up turn that closes without its own result fails", async () => {
+		const { outcome } = await run(
+			toolThen([
+				{ kind: "text", text: "one" },
+				{ kind: "result" },
+				{ kind: "text", text: "two, cut" },
+				{ kind: "end-without-result" },
+			]),
+			{ tools: echoTools(), claimSteers: claimOnce(steerMember()) },
+		);
+		if (outcome.kind !== "failed") throw new Error(`expected failed, got ${outcome.kind}`);
+		expect(JSON.stringify(outcome.partial)).toContain("two, cut");
+	});
+
 	test("a CLI that never acks cannot hold the turn open", async () => {
 		const steer = steerMember();
 		const requeued: RecMember[][] = [];
@@ -1052,7 +1066,15 @@ describe("driveClaude — what a failed or unusual turn must still say", () => {
 	});
 
 	test("a reply cut at the output limit or refused is finished as such, not as a normal stop", async () => {
-		for (const [stop, finish] of [["max_output_tokens", "length"], ["refusal", "content-filter"]] as const) {
+		for (const [stop, finish] of [
+			["max_tokens", "length"],
+			["model_context_window_exceeded", "length"],
+			["refusal", "content-filter"],
+			["end_turn", "stop"],
+			["stop_sequence", "stop"],
+			["pause_turn", "stop"],
+			["compaction", "stop"],
+		] as const) {
 			const { outcome } = await run([{ kind: "raw", events: [assistantFrame([{ type: "text", text: "half" }], stop)] }]);
 			if (outcome.kind !== "ok") throw new Error("expected ok");
 			expect(outcome.finishReason, stop).toBe(finish);
@@ -1162,6 +1184,35 @@ describe("driveClaude — what a failed or unusual turn must still say", () => {
 		);
 		if (outcome.kind !== "failed") throw new Error("expected failed");
 		expect(outcome.errorHeld).toBeFalsy();
+	});
+
+	test("a stream that closes without a result fails the turn and keeps the text already shown", async () => {
+		const { outcome, members, head } = await run([
+			{ kind: "text", text: "first step" },
+			{
+				kind: "raw",
+				events: [
+					streamEvent({ type: "message_start", message: { model: "fake", usage: null } }),
+					streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+					streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "half an ans" } }),
+				],
+			},
+			{ kind: "end-without-result" },
+		]);
+		if (outcome.kind !== "failed") throw new Error(`expected failed, got ${outcome.kind}`);
+		expect(isTransientTurnFailure(outcome.rawError)).toBe(true);
+		expect(JSON.stringify(outcome.partial)).toContain("first step");
+		expect(head.text).toContain("half an ans");
+		expect(members[0]!.chunks).toContainEqual({ type: "error", errorText: outcome.errorText });
+		expect(types(members[0]!.chunks)).not.toContain("finish");
+		const reply = await replyFromWire(members[0]!.chunks);
+		expect(JSON.stringify(reply?.parts)).toContain("half an ans");
+	});
+
+	test("a whole message without a result is still a failed turn", async () => {
+		const { outcome } = await run([{ kind: "text", text: "looks whole" }, { kind: "end-without-result" }]);
+		if (outcome.kind !== "failed") throw new Error(`expected failed, got ${outcome.kind}`);
+		expect(JSON.stringify(outcome.partial)).toContain("looks whole");
 	});
 
 	test("the reply text of a completed step survives a later failure", async () => {
@@ -1404,4 +1455,63 @@ describe("driveClaude — a reply that arrives whole", () => {
 
 		expect(head.text).toBe("first\n\nsecond");
 	});
+});
+
+describe("driveClaude — a model that goes silent", () => {
+	const never = new Promise<void>(() => {});
+
+	test("fails with a plain message, keeps the text and stops the CLI", async () => {
+		const { outcome, fake } = await run(
+			[
+				{ kind: "stream-text", text: "half an answer" },
+				{ kind: "hold", until: never },
+			],
+			{ silenceMs: 50 },
+		);
+		if (outcome.kind !== "failed") throw new Error("the turn did not fail");
+		expect(outcome.errorText).toStartWith("The model sent nothing for");
+		expect(isTransientTurnFailure(outcome.rawError)).toBe(false);
+		expect(JSON.stringify(outcome.partial)).toContain("half an answer");
+		expect(fake.calls).toHaveLength(1);
+		expect(fake.calls[0]?.options.abortController?.signal.aborted).toBe(true);
+	}, 2_000);
+
+	test("a slow tool does not count as silence", async () => {
+		const slow = defineTool({
+			description: "slow",
+			input: z.object({}),
+			execute: async () => {
+				await Bun.sleep(300);
+				return "done";
+			},
+		});
+		const { outcome } = await run(
+			(bridge) => [
+				{
+					kind: "tool",
+					name: "slow",
+					input: {},
+					run: (id) => bridge()!.invoke("slow", {}, { _meta: { "claudecode/toolUseId": id } }),
+				},
+				{ kind: "text", text: "finished" },
+			],
+			{ tools: { slow }, silenceMs: 100 },
+		);
+		expect(outcome.kind).toBe("ok");
+	}, 2_000);
+
+	test("events the engine has no use for still count as signs of life", async () => {
+		const wait = () => Bun.sleep(60);
+		const { outcome } = await run(
+			[
+				...Array.from({ length: 5 }, (): FakeStep[] => [
+					{ kind: "hold", until: wait() },
+					{ kind: "raw", events: [{ type: "alive" }] },
+				]).flat(),
+				{ kind: "text", text: "finished" },
+			],
+			{ silenceMs: 200 },
+		);
+		expect(outcome.kind).toBe("ok");
+	}, 5_000);
 });

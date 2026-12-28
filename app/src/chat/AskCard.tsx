@@ -3,6 +3,7 @@ import type { KeyboardEvent } from "react";
 import { isComposing } from "@ui-sdk/core";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { closeAsk } from "../api.ts";
+import { loadAskAnswer, saveAskAnswer } from "../askAnswer.ts";
 import { isObject } from "../../../src/narrow.ts";
 import { ToolRun } from "../tools/mod.tsx";
 import { useLive, useLiveStore } from "../useLive.tsx";
@@ -70,7 +71,7 @@ export function OperatorQuestionCard({
 	const live = useLive("attention");
 	const store = useLiveStore();
 	const [error, setError] = useState(false);
-	const [answer, setAnswer] = useState("");
+	const [answer, setAnswer] = useState(() => loadAskAnswer(id));
 	const closing = useRef(false);
 	const answered = useRef<string | null>(null);
 	const [sending, setSending] = useState(false);
@@ -88,8 +89,10 @@ export function OperatorQuestionCard({
 			if (by === "tap" && label !== undefined && answered.current !== label) {
 				if ((await onAction?.(`[ask] ${question} → ${label}`)) === false) return;
 				answered.current = label;
+				saveAskAnswer(id, "");
 			}
 			await closeAsk(token, id, by);
+			saveAskAnswer(id, "");
 			await store.refresh("attention");
 		} catch {
 			setError(true);
@@ -135,7 +138,10 @@ export function OperatorQuestionCard({
 								placeholder={options !== undefined && options.length > 0 ? "Or type your answer" : "Type your answer"}
 								maxLength={2000}
 								value={answer}
-								onChange={(event) => setAnswer(event.target.value)}
+								onChange={(event) => {
+									setAnswer(event.target.value);
+									saveAskAnswer(id, event.target.value);
+								}}
 								onKeyDown={onAnswerKeyDown}
 							/>
 							<button type="submit" className="ask-send" disabled={blocked || trimmedAnswer === ""}>Send</button>

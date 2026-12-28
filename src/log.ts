@@ -3,7 +3,7 @@
 // warn; transient (disk full, EIO) retry on later writes — a full disk
 // is exactly when the durable log matters most.
 
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { isErrno } from "./errno.ts";
 import { isObject } from "./narrow.ts";
@@ -33,8 +33,20 @@ const DEGRADED_WARN_INTERVAL_MS = 60_000;
 // Errno that can clear without operator action — retry, don't die.
 const TRANSIENT_ERRNOS = new Set(["ENOSPC", "EDQUOT", "EIO", "EAGAIN", "ENFILE", "EMFILE"]);
 
-export function setLogFile(path: string | null): void {
+export interface LogRotation {
+	maxBytes: number;
+	keep: number;
+}
+
+const MIB = 1024 * 1024;
+export const LOG_ROTATION: LogRotation = { maxBytes: 32 * MIB, keep: 4 };
+let rotation: LogRotation | null = LOG_ROTATION;
+let rotationRetryAt = 0;
+
+export function setLogFile(path: string | null, limits: LogRotation | null = LOG_ROTATION): void {
 	fileTarget = path;
+	rotation = limits;
+	rotationRetryAt = 0;
 	// Attaching a sink starts fresh: a dead or degraded sink from an
 	// earlier target must not silence the new one.
 	fileSinkDead = false;
@@ -70,9 +82,44 @@ function warnStdout(msg: string, fields: Record<string, unknown>): void {
 	);
 }
 
+function fileSize(path: string): number | null {
+	try {
+		return statSync(path).size;
+	} catch (err) {
+		if (isErrno(err) && err.code === "ENOENT") return null;
+		throw err;
+	}
+}
+
+export function logFiles(path: string): string[] {
+	const files = fileSize(path) === null ? [] : [path];
+	for (let n = 1; n <= LOG_ROTATION.keep; n++) {
+		if (fileSize(`${path}.${n}`) !== null) files.push(`${path}.${n}`);
+	}
+	return files;
+}
+
+function rotateFor(target: string, line: string, now = Date.now()): void {
+	const limits = rotation;
+	if (limits === null || now < rotationRetryAt) return;
+	try {
+		const size = fileSize(target);
+		if (size === null || size === 0 || size + Buffer.byteLength(line) <= limits.maxBytes) return;
+		let free = 1;
+		while (free < limits.keep && fileSize(`${target}.${free}`) !== null) free++;
+		for (let n = free; n > 1; n--) renameSync(`${target}.${n - 1}`, `${target}.${n}`);
+		renameSync(target, `${target}.1`);
+	} catch (err) {
+		if (isErrno(err) && err.code === "ENOTDIR") return;
+		rotationRetryAt = now + DEGRADED_WARN_INTERVAL_MS;
+		warnStdout("goblin.log rotation failed — still writing to the same file", errFields(err));
+	}
+}
+
 function writeFile(line: string): void {
 	if (fileSinkDead || fileTarget === null) return;
 	const target = fileTarget;
+	rotateFor(target, line);
 	try {
 		try {
 			appendImpl(target, line);

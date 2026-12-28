@@ -56,6 +56,30 @@ describe("app media sink", () => {
 		expect(chunks).toEqual([chunk]);
 	});
 
+	test("a failing sink does not keep the end of the turn from the next ones, and its error still surfaces", async () => {
+		const ended: string[] = [];
+		const sink = (name: string, error?: Error) => ({
+			delivery: "headless" as const,
+			onTextDelta() {},
+			onReasoningDelta() {},
+			onToolCall() {},
+			onDone() {
+				ended.push(name);
+				if (error !== undefined) throw error;
+			},
+		});
+		const bell = new Error("bell broke");
+		const push = new Error("push broke");
+		const one = composeTurnSinks(sink("bell", bell), sink("settle"));
+		expect(await Promise.resolve(one.onDone({ kind: "completed" })).catch((err: unknown) => err)).toBe(bell);
+		expect(ended).toEqual(["bell", "settle"]);
+		const two = composeTurnSinks(sink("bell", bell), sink("push", push), sink("settle"));
+		const failure = await Promise.resolve(two.onDone({ kind: "completed" })).catch((err: unknown) => err);
+		expect(String(failure)).toContain("bell broke");
+		expect(String(failure)).toContain("push broke");
+		expect(ended).toEqual(["bell", "settle", "bell", "push", "settle"]);
+	});
+
 	test("headless fan-out has no chunk callback", () => {
 		const headless = () => ({
 			delivery: "headless" as const,
@@ -82,7 +106,7 @@ describe("app media sink", () => {
 		expect(appended[0]!.anchorSeq).toBe(7);
 		const message = appended[0]!.messages[0]!;
 		expect(message.role).toBe("assistant");
-		expect(message.metadata).toEqual({ sentMedia: { replyId: "file-reply", toolCallId: "file-call" } });
+		expect(message.metadata).toEqual({ displayOnly: true, sentMedia: { replyId: "file-reply", toolCallId: "file-call" } });
 		const ref = attachmentOf(message);
 		expect(ref.filename).toBe("note.txt");
 		expect(ref.mediaType).toMatch(/^text\/plain/);
@@ -97,6 +121,7 @@ describe("app media sink", () => {
 
 		const saved = await sink.onVoiceNote!(new Uint8Array([1, 2, 3]), "voice-call", "Episode 1");
 		expect(appended[0]!.messages[0]!.metadata).toEqual({
+			displayOnly: true,
 			sentMedia: { replyId: "voice-reply", toolCallId: "voice-call" },
 		});
 

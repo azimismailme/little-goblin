@@ -10,9 +10,10 @@
 // recorded. Idempotent by the table's upsert (first_at survives). CLI,
 // not a goblin process — stdout is the report.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { goblinHome } from "../src/goblin-home.ts";
+import { logFiles } from "../src/log.ts";
 import { paths } from "../src/home-layout.ts";
 import { openStore } from "../src/conversation.ts";
 import { skillNameSchema, SkillSources } from "../src/skill-provenance.ts";
@@ -22,7 +23,8 @@ const dry = args.includes("--dry");
 const explicit = args.find((a) => !a.startsWith("--"));
 const logPath = explicit ?? join(goblinHome(), "state", "goblin.log");
 
-if (!existsSync(logPath)) {
+const logs = logFiles(logPath).reverse();
+if (logs.length === 0) {
 	process.stderr.write(`no log at ${logPath}\n`);
 	process.exit(1);
 }
@@ -38,7 +40,7 @@ type DoneLine = {
 const rows: Array<{ conversationId: string; reviewId: string; skill: string; at: string }> = [];
 let unparseable = 0;
 let badNames = 0;
-for (const line of readFileSync(logPath, "utf8").split("\n")) {
+for (const line of logs.flatMap((path) => readFileSync(path, "utf8").split("\n"))) {
 	if (
 		!line.includes("reviewer review done") &&
 		!line.includes("reviewer review partially proposed")

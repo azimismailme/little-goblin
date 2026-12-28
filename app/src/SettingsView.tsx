@@ -805,8 +805,8 @@ export function SettingsView({
 			</nav>
 			{section === null && (
 				<div className="settings-index">
-					<h2 className="ops-h2">
-						Settings {departureDirty && <span className="dirty-pill">unsaved</span>}
+					<h2 className={departureDirty ? "ops-h2" : "ops-h2 phone-title"}>
+						<span className={departureDirty ? "phone-title" : undefined}>Settings</span> {departureDirty && <span className="dirty-pill">unsaved</span>}
 					</h2>
 					<div className="card">
 						{entries.map((s) => (

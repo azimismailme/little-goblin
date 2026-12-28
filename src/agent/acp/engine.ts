@@ -210,6 +210,7 @@ async function driveAcp<M extends WireMember>(
 			prompt,
 			tools: deps.tools,
 			signal: deps.signal,
+			silenceMs: deps.silenceMs,
 			...(config.handshakeTimeoutMs !== undefined
 				? { handshakeTimeoutMs: config.handshakeTimeoutMs }
 				: {}),

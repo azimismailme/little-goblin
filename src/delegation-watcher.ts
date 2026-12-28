@@ -197,6 +197,7 @@ async function recoverStart(deps: DelegationLifecycleDeps, d: Delegation): Promi
 	try {
 		if (d.agentName) await killQuietly(deps, d.id, d.agentName);
 		await notify(deps, d, "failed", {
+			retried: false,
 			extra: "(goblin restarted while starting it; its terminal was killed — start it again if it is still needed)",
 		});
 	} finally {

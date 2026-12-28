@@ -587,7 +587,7 @@ export function WindowView({
 	if (err !== null && view === null) {
 		return (
 			<div className="ops">
-				<h2 className="ops-h2">Context window</h2>
+				<h2 className="ops-h2 phone-title">Context window</h2>
 				<LoadFailed what="the context window" reason={err} onRetry={load} />
 				<div className="ops-back">
 					<button type="button" className="ghost" onClick={onBack}>
@@ -600,7 +600,7 @@ export function WindowView({
 	if (view === null) {
 		return (
 			<div className="ops">
-				<h2 className="ops-h2">Context window</h2>
+				<h2 className="ops-h2 phone-title">Context window</h2>
 				<p className="empty">Loading…</p>
 			</div>
 		);
@@ -628,7 +628,7 @@ export function WindowView({
 	return (
 		<div className="ops win-page">
 			<div className="proj-sec-head">
-				<h2 className="ops-h2">Context window</h2>
+				<h2 className="ops-h2 phone-title">Context window</h2>
 				<button type="button" className="ghost" onClick={load}>
 					Refresh
 				</button>

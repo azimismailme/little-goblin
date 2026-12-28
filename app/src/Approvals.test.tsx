@@ -6,7 +6,7 @@ import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppBotProposal, AppMailDraft, AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
-import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
+import { ActionApprovalCard, ApprovalCard, SettledActionApprovalCard, ApprovalsPanel, BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
 import { ts } from "./opsShared.tsx";
 import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
@@ -350,6 +350,53 @@ test("a settled action marker reloads its artifact card", async () => {
 	expect(container.textContent).toContain("Weekly report");
 });
 
+test("an approved action's card moves from running to its result when the action ends", async () => {
+	const artifact = {
+		path: "/attachments/abc123",
+		name: "report.pdf",
+		title: "Weekly report",
+		mediaType: "application/pdf",
+		size: 12,
+		source: { target: "workspace", path: "report.pdf" },
+	};
+	const request = { ...ACTION, tool: "artifact" };
+	let state: "pending" | "running" | "done" = "pending";
+	const post = Promise.withResolvers<Response>();
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({
+					programs: [], bots: [], mail: [], serverTimeZone: "UTC",
+					actions: state === "pending" ? [request] : [],
+					workingActions: state === "running" ? [12] : [],
+				});
+			}
+			if (url.pathname === "/api/app/approvals/action/12") {
+				if (init?.method === "POST") return post.promise;
+				return Response.json({ ...request, state, ...(state === "done" ? { outcome: { artifact } } : {}) });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="action" id={12} />, store)));
+	await act(async () => cardButton("Approve")?.click());
+	state = "running";
+	await act(async () => store.refresh("approvals"));
+	expect(container.querySelector("h3")?.textContent).toContain("running");
+	state = "done";
+	await act(async () => {
+		post.resolve(Response.json({ status: "done", outcome: { artifact } }));
+		await store.refresh("approvals");
+	});
+	expect(container.querySelector("h3")?.textContent).toContain("done");
+	expect(container.querySelector("h3")?.textContent).not.toContain("running");
+	expect(container.querySelector(".doccard")?.getAttribute("title")).toBe("report.pdf");
+});
+
 test("a settled action that cannot be read says why, and only a missing one is gone", async () => {
 	let status = 500;
 	globalThis.fetch = Object.assign(
@@ -538,6 +585,83 @@ test("a public lookup card shows the brief first and posts one keyed approval", 
 	const focused: unknown = win.document.activeElement;
 	const card: unknown = container.querySelector("article");
 	expect(focused === card).toBe(true);
+});
+
+test("a running action can be stopped from its card, and the card says what that means", async () => {
+	const approved = Promise.withResolvers<Response>();
+	const sent: unknown[] = [];
+	globalThis.fetch = Object.assign(
+		async (_url: unknown, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body)) as { action: string };
+			sent.push(body.action);
+			if (body.action === "approve") return approved.promise;
+			approved.resolve(Response.json({ status: "stopped" }));
+			return Response.json({ status: "stopped" });
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={ACTION} />));
+	expect(cardButton("Stop")).toBeUndefined();
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => cardButton("Stop")?.click());
+	expect(sent).toEqual(["approve", "stop"]);
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(container.textContent).toContain("Some or all of its work may already be done. It will not run again.");
+	expect(cardButton("Stop")).toBeUndefined();
+	expect(cardButton("Approve")).toBeUndefined();
+});
+
+test("a card opened while its action runs also offers Stop", async () => {
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ status: "stopped" }),
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={{ ...ACTION, state: "running" }} />));
+	await act(async () => cardButton("Stop")?.click());
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
+});
+
+test("a card opened while its action works offers Stop and follows it to its end", async () => {
+	let state = "approved";
+	globalThis.fetch = Object.assign(
+		async () => Response.json(state === "failed" ? { ...ACTION, state, outcome: "no such file" } : { ...ACTION, state }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const title = () => container.querySelector("h3")?.textContent;
+	root = createRoot(container);
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} working={true} />));
+	expect(title()).toContain("approved");
+	expect(cardButton("Stop")).toBeDefined();
+	cardButton("Stop")?.focus();
+	state = "failed";
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} working={false} />));
+	expect(title()).toContain("failed");
+	expect(document.activeElement === container.querySelector("article")).toBe(true);
+	expect(cardButton("Stop")).toBeUndefined();
+});
+
+test("Stop on a followed card keeps the focus on the card", async () => {
+	let state = "running";
+	globalThis.fetch = Object.assign(
+		async (_input: unknown, init?: RequestInit) => {
+			if (init?.method !== "POST") return Response.json({ ...ACTION, state });
+			state = "stopped";
+			return Response.json({ status: "stopped" });
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} working={true} />));
+	cardButton("Stop")?.focus();
+	await act(async () => cardButton("Stop")?.click());
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} working={false} />));
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
+	expect(document.activeElement === container.querySelector("article")).toBe(true);
 });
 
 test("a public lookup card with a hidden character shows only the alert and Decline", async () => {
@@ -1043,4 +1167,33 @@ test("a decided bot card shows its name and state; missing rows stay no longer a
 	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 	expect(container.textContent).toContain("Approval #4 is no longer available.");
 	expect(paths.length).toBeGreaterThanOrEqual(3);
+});
+
+test("an action approved on the Programs page keeps its card and Stop when the list drops it", async () => {
+	const answer = Promise.withResolvers<Response>();
+	const sent: string[] = [];
+	globalThis.fetch = Object.assign(
+		(input: string | URL | Request) => {
+			const url = input instanceof Request ? input.url : String(input);
+			sent.push(url);
+			return sent.length === 1 ? answer.promise : Promise.resolve(Response.json({ status: "stopped" }));
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const list = (actions: AppActionRequest[]) => ({
+		data: { programs: [], bots: [], mail: [], actions, workingActions: actions.length === 0 ? [ACTION.id] : [], serverTimeZone: "UTC" },
+		loading: false,
+		err: null,
+		refresh: () => Promise.resolve(),
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(<ApprovalsPanel token={null} approvals={list([ACTION])} />));
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => root?.render(<ApprovalsPanel token={null} approvals={list([])} />));
+	expect(cardButton("Stop")).toBeDefined();
+	await act(async () => cardButton("Stop")?.click());
+	expect(sent).toHaveLength(2);
+	await act(async () => answer.resolve(Response.json({ status: "stopped" })));
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
 });

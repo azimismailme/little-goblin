@@ -268,7 +268,7 @@ describe("deleting a day of the main chat", () => {
 			sources: { markConversation: () => {} },
 			config: () => config,
 			emitHistory: () => {},
-			push: { notifyNotice: async () => {} },
+			push: { oweNotice: () => {}, sendOwedNotices: async () => {} },
 		});
 		expect(r.texts(today.id)).toContain('Program \\"Daily\\"');
 		r.store.close();

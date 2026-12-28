@@ -142,6 +142,10 @@ second in-turn reader.
   parent gets a `failed` notice that names it. No mid-tool resume and no
   timeout-and-revive. A child cut while it waited for its desktop fails the
   same way; a child that waited for a slot stays queued.
+- **Cut by the loop detector** (decided by the operator, 2026-12-27, #1371).
+  The child's status stays `done`, and one line before its result says that
+  the loop detector cut it. Only children on the ai-sdk engine: the Claude
+  engine has no loop detector.
 
 ### ACP subagents
 
@@ -267,6 +271,27 @@ Tools And Connectors). Behavior lives in `src/agent/tools/watch.ts`,
 
 - A watch fires once, then ends. Following longer is Goblin's call, by
   adding another.
+- **A chat cannot wake itself forever** (decided by the operator,
+  2026-12-27). A chat counts the turns that its own watches, subagents and
+  delegations start. At `SELF_WAKE_LIMIT` in
+  [`src/self-wakes.ts`](../src/self-wakes.ts) it stops, asks the operator
+  once if it may continue, and holds the next wake. Any operator message in
+  the chat starts the count again and lets the held wake in. The count, the
+  question and the held wake follow the chat into a new conversation; only
+  opening one does not start the count again. In a Telegram chat a held wake
+  lands where it would land without the pause: a watch or subagent result in
+  the conversation that started the work, a delegation result in the newest
+  one. The answer goes to the same Telegram chat. Program runs
+  and repeating reminders do not count and do not reset it; handovers have
+  their own limit; an operator's own action (a desktop handed back, a
+  submitted secret, a stopped delegation) always wakes the chat.
+- A pull request or thread watch that cannot look tells the operator once
+  per outage, when it has failed for 10 minutes (decided by the operator,
+  2026-12-27, #1370). Watches of one chat share the notice. One good look
+  ends the outage. The notice goes to the watch's app chat, or to the main
+  chat when the watch belongs to Telegram, and does not ring. The clock
+  lives in memory, so a restart starts it again, as in
+  [mail](mail.md) (#1171).
 - Goblin acts on T3 Code through the `t3` CLI in its shell, not through a
   tool. `src/t3.ts` exists only so the observer can read threads.
 - Responsibilities, the work feed and reminder pushes were removed for
@@ -301,8 +326,8 @@ cua-driver).
   openrouter and the claude-code MCP bridge carry image tool results,
   codex and openai-compatible do not. A provider that cannot carry it
   gets no screenshot tool. The tool's durable output is a small JSON
-  descriptor (observation id, PNG path, byte count); `toModelOutput`
-  re-reads the PNG at view time, so stored events, projections and
+  descriptor (observation id, PNG path, byte count); its renderer in
+  `src/tool-results.ts` re-reads the PNG at view time, so stored events, projections and
   window captures never hold image bytes. Old frames become text stubs:
   a between-turn sweep (`src/frame-stubs.ts`) commits a pruning-marker
   projection for every frame but the newest, and `prepareStep` stubs

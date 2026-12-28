@@ -102,7 +102,8 @@ and offers "Try again". The next successful read clears the line.
 **Sent files (ruling 2026-11-21, #866).** Files sent by `send_file`,
 `generate_image`, and `speak` are openable immediately below the collapsed
 tool activity that sent them. Each new media message records the reply and
-call IDs. This changes display only, not the order stored for the model.
+call IDs. The model does not read these rows; rows stored before #1322 keep
+their place in its prompt.
 Old media without those IDs stays where it was. If a page does not contain
 the matching call, keep the file visible in its original place.
 
@@ -200,7 +201,10 @@ the first worker to control a page does not cause that reload. While the
 page is open, it asks the browser to check for that replacement every five
 seconds. This keeps an online SPA from running an old client against the
 new backend. That reload waits until no recording and no upload is running
-(ruling 2026-12-24).
+(ruling 2026-12-24), and while an Android share is pending: the phone hands
+it over once (operator, 2026-12-27, #1374). A page asks to
+reload once for each release, so a cancelled reload prompt does not stop the
+next one.
 
 **App-native Web Push (ruling 2026-10-22, operator ask: closed-app app
 turns must ring without Telegram).** Enablement is explicit per browser on
@@ -223,7 +227,12 @@ when no conversation `/stream` reader and no `/events` subscriber is attached
 still waiting on the operator also rings, with Telegram as the fallback
 (`design/programs.md` → Reports and stages). `404`/`410`
 prune an endpoint; a transient send failure is tried once more about a minute
-later, only to devices still missing it. Telegram
+later, only to devices still missing it. The push of a repeating reminder or
+a program alert is stored with its chat line, so a restart before the first
+or the second try does not lose it (decided by the operator, 2026-12-27,
+#1369). Each send is counted before it starts, so a crash during a send uses
+one of the two. After two failed sends it is dropped with a log line. It is also
+dropped when the operator has read the chat. Telegram
 stays the bell for its own conversations and still rings app turns as the
 companion channel; Web Push is the app-owned path, not a replacement.
 
@@ -495,6 +504,15 @@ chat's own name matters more than its parent's. Accepted limit: at
 721–790px with a chat and both side panes open, the title gets 0–60px;
 hiding a pane gives it room, and rename stays available from the list.
 
+**One title on phones, no strip in own bubbles (decided by the operator,
+2026-12-27).** At phone width a page names itself once. The top bar keeps
+the title and the page's own heading stays for screen readers only. A bot
+page is the other way round: its header keeps the name beside the avatar.
+Where a pointer can hover, Copy and Edit sit to the left of the operator's
+bubble, stacked in a cramped column, so the bubble holds no hidden row.
+On touch they stay inside the bubble, always visible. Desktop titles do not
+change.
+
 **Chat header (ruling 2026-11-27, #984).** The chat title is on the left;
 on chat pages it is the heading, and the word "goblin" stays only for
 screen readers. Every tool is in one group on the right: a ⋯ Chat tools
@@ -638,6 +656,13 @@ roll keeps the model and thinking level of the roll before it, like any
 roll, and wakes follow the rule
 above.
 
+When a chat moves on without that button (a send, a voice note or another
+device starts the new conversation), the typed text and the message box move
+with it, and the box keeps the keyboard focus (operator, 2026-12-27, #1367). A
+draft already in the new conversation stays, below the text that moves in.
+This covers the Rolling chat and a send in a bot's main chat. A device that
+was closed when the new conversation began keeps the text under the earlier one.
+
 **Custom bots (#1006).** Each bot's main chat uses the same quiet-gap rule
 and manual action, and keeps its own chain. Each new conversation keeps the
 model and thinking level of the one before it. Saving a model or thinking
@@ -762,7 +787,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   turn claims it. The client that pressed Stop puts every returned message
   in its input box, in send order and ahead of newer text, and deletes the
   rows only after the box holds them: a lost response can leave a
-  duplicate, never a loss. When no box can take it, the row waits under
+  duplicate, never a loss. An edit keeps the text on the device until the
+  box holds it, so a lost answer or a reload brings it back; a message a
+  turn already took does not come back. When no box can take it, the row waits under
   the chat on every device until the operator taps it back or removes it.
   A steer the running turn already claimed stays in history; the model may
   have read it. A Not sent row stays with the roll it was typed in.
@@ -967,12 +994,17 @@ state in plain words — Approved, Declined, Sent, Cancelled,
 Expired, Uncertain, or Changed for a superseded proposal. A row a chat
 delete rejected says Declined, never Approved; a missing row keeps
 `Approval #N is no longer available.` A failed read keeps the same error and
-Try again as an action.
+Try again as an action. An approved action leaves the pending list before it
+has run: the approvals response lists it in `workingActions` until it ends, and
+its card reads the stored result again when it leaves that list.
 
 **Telegram rings.** Every completed background turn that is not an agent
 child pings the *current* DM — `<title>: <head of the reply>` plus a
 link, appended as an assistant event (answerable in chat) and counted
-for the gap rule. A swipe-reply routes to the app conversation
+for the gap rule. A chat with memory off rings with one plain line and the
+link, with no title, reply or error text, because the DM copy is searchable
+(operator, 2026-12-27, #1347); restart notices and the `sent to` line call it
+"a private chat". A swipe-reply routes to the app conversation
 (headless, so it rings back); the DM acknowledges `sent to <title>`
 (delivery only). The ping → conversation mapping is durable by the
 ping's message id, so replies after a restart still route.
@@ -1197,7 +1229,8 @@ is now the home screen, and the avatar means only the agent.
   the newest event the operator has seen; a newer assistant event is new. The
   app marks it when the chat is on screen in a visible tab and no reply runs,
   so one device clears it for all. It marks the seq it showed, so a reply that
-  lands meanwhile stays new. The upgrade stamps every old chat as read. A
+  lands meanwhile stays new. A chat that ends in a notice is marked through
+  that notice, so its stored push does not ring again. The upgrade stamps every old chat as read. A
   branch or spin-off is born read. A subagent chat is never new: its parent
   relays the result.
 - **Working** (accent ring). A reply, a subagent or a delegation of that chat
@@ -1249,7 +1282,8 @@ is now the home screen, and the avatar means only the agent.
 
 Not chosen: the same marks with rows that stay in place; today's layout with
 correct marks. Accepted limits: another device can show a new reply for a
-moment before the open one marks it read.
+moment before the open one marks it read. The open chat marks a reply read
+only after its own history read reached that reply.
 
 ### Questions (rulings 2026-11-24 and 2026-11-26, #930; 2026-12-25, #1243)
 
@@ -1287,6 +1321,11 @@ as [needs you](../GLOSSARY.md) until it is closed.
 - **Typed answer** (operator, 2026-12-25, #1243). The card has a box for an
   answer that no button fits. It sends the same `[ask]` message as a button
   and closes the question. It is off while a reply runs, but keeps its text.
+  The text survives a reload and a change of chat (operator, 2026-12-27,
+  #1374). It is kept in this browser's localStorage, one entry per question.
+  It is removed when the answer is sent, the box is emptied or the question is
+  no longer open. Archiving the chat also removes it. If the question closes
+  elsewhere while the app is shut, the text goes the next time the app opens.
 - **A dismissal reaches Goblin quietly** (operator, 2026-12-25, #1243). "No
   answer needed" still sends nothing and starts no reply. The next turn in
   that chat, or in the newest roll for a rolling-chat question, carries one
@@ -1368,7 +1407,7 @@ feed and one copy of each list. It starts after the auth gate passes.
   changed since its last read began and is not the version it holds. While
   the feed is down, opening a page re-reads that page's lists. A failed read
   keeps the old data, shows the error above it, and tries again every 10 s
-  while the page is visible. A page whose own load failed says what did not
+  while the page is visible. A read with no whole answer in 30 s has failed. A page whose own load failed says what did not
   load and offers **Try again**.
 - **Words and dates.** Buttons use sentence case ("Try again", "Fetch file").
   A date with a time reads like "Nov 7, 04:04 PM" (`ts` in `opsShared.tsx`);
@@ -1383,7 +1422,10 @@ feed and one copy of each list. It starts after the auth gate passes.
   read decides if the token is dead.
 - **Not on the feed.** An open note re-checks on window focus: its own saves
   move the notes version, and a re-check at each save could race a newer one.
-  An open chat has its own event stream. Memory, Status, Files, Log and
+  An open chat has its own event stream, dropped after the same silence as
+  the feed; the chat then connects again and re-reads its history. The
+  results of approved actions and the decisions on actions, bots and skills
+  send `history` on it after their note commits. Memory, Status, Files, Log and
   Settings load as before. The Attention page still polls memory status
   while it watches a retry.
 

@@ -6,6 +6,7 @@ import type { LentToolSettled, LentToolStart, LentTools } from "./mcp-server.ts"
 import { prepareAcpSandbox } from "./sandbox.ts";
 import { after } from "../../timing.ts";
 import type { Timer } from "../../timing.ts";
+import { openSilenceLimit } from "../model-silence.ts";
 
 export interface AcpUsage {
 	inputTokens: number | null;
@@ -27,6 +28,7 @@ export interface AcpConnectInput {
 	tools: Tools;
 	signal: AbortSignal;
 	handshakeTimeoutMs?: number | undefined;
+	silenceMs?: number | undefined;
 	onReady?: (() => void) | undefined;
 	onText?: ((text: string) => void) | undefined;
 	onReasoning?: ((text: string) => void) | undefined;
@@ -166,6 +168,8 @@ export async function connectAcp(
 	let token = "";
 	let leftAskError: Error | null = null;
 	const connectionController = new AbortController();
+	const silence = openSilenceLimit(input.silenceMs);
+	let runningTools = 0;
 	const redact = (text: string): string =>
 		token === "" ? text : text.split(token).join("[redacted]");
 	const stopHandshakeTimer = (): void => {
@@ -193,8 +197,15 @@ export async function connectAcp(
 			tools: input.tools,
 			signal: AbortSignal.any([signal, connectionController.signal]),
 			convId: conversation,
-			onStart: input.onToolStart,
-			onSettled: input.onToolSettled,
+			onStart: (event) => {
+				runningTools += 1;
+				input.onToolStart?.(event);
+			},
+			onSettled: (event) => {
+				runningTools -= 1;
+				silence.heard();
+				input.onToolSettled?.(event);
+			},
 		});
 		lent = toolsServer;
 		token = toolsServer.token;
@@ -435,6 +446,7 @@ export async function connectAcp(
 		};
 
 		const handleLine = (line: string): void => {
+			silence.heard();
 			let json: unknown;
 			try {
 				json = JSON.parse(line);
@@ -594,10 +606,13 @@ export async function connectAcp(
 		throwIfLeftAsk();
 		stopHandshakeTimer();
 		input.onReady?.();
-		const prompt = await sendRequest(
-			"session/prompt",
-			{ sessionId, prompt: [{ type: "text", text: input.prompt }] },
-			promptResultSchema,
+		const prompt = await silence.wait(
+			sendRequest(
+				"session/prompt",
+				{ sessionId, prompt: [{ type: "text", text: input.prompt }] },
+				promptResultSchema,
+			),
+			() => runningTools > 0,
 		);
 		throwIfLeftAsk();
 		finished = true;

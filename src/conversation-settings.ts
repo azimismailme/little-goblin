@@ -99,7 +99,22 @@ export function makeConversationSettings(
 		}
 		if (sets.length === 0) return;
 		vals.push(id);
-		db.run(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`, vals);
+		db.transaction(() => {
+			db.run(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`, vals);
+			if (patch.memoryExcluded !== true) return;
+			const runs = db.run(
+				"UPDATE conversations SET memory_excluded = 1 WHERE program_home = ? AND memory_excluded = 0",
+				[id],
+			).changes;
+			if (runs > 0) log.info("older program runs taken off the record", { conversation: id, runs });
+		})();
+	}
+
+	function programRunChats(home: string): string[] {
+		return db
+			.query<{ id: string }, [string]>("SELECT id FROM conversations WHERE program_home = ?")
+			.all(home)
+			.map(({ id }) => id);
 	}
 
 	// The stored selection, defaults filling the gaps — no clamp, no
@@ -158,5 +173,5 @@ export function makeConversationSettings(
 		return row?.epoch ?? null;
 	}
 
-	return { applyPatch, readSettings, initializeSettings, bump, bumpIfPresent };
+	return { applyPatch, programRunChats, readSettings, initializeSettings, bump, bumpIfPresent };
 }

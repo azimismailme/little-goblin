@@ -42,6 +42,14 @@ while a turn runs in the conversation on screen or in the latest roll,
 and in an empty roll. An ordinary chat does not offer it. The log line
 is `app lane rolled` with `decidedBy: "manual"`.
 
+## Text in the box when the chat moves on
+
+Open the chat in two browser sessions. Type in one, do not send, and start a
+new conversation in the other. The first one shows the new conversation with
+the text, the focus and the caret at the end. In a bot's main chat, use the
+`[new topic]` marker after the quiet gap and type more while the send runs:
+only the words that were not sent stay in the box.
+
 ## A custom bot's main chat
 
 Press **New bot**, type `[bot Workshop|Instructions first edition.]` under

@@ -39,6 +39,7 @@ function fixture(opts: {
 	android?: FcmSender;
 	setTimer?: (callback: () => void, delayMs: number) => Timer;
 	retryDelayMs?: number;
+	now?: () => number;
 }) {
 	const { store } = openTestStore("goblin-push-");
 	const authValues = new Map<string, string>();
@@ -52,7 +53,7 @@ function fixture(opts: {
 		},
 	};
 	const generateCalls: string[] = [];
-	const push = openAppPush(store.db, {
+	const start = () => openAppPush(store.db, {
 		auth,
 		storeSecret: (name, value) => authValues.set(name, value),
 		store,
@@ -74,9 +75,11 @@ function fixture(opts: {
 		...(opts.android === undefined ? {} : { android: opts.android }),
 		...(opts.setTimer === undefined ? {} : { setTimer: opts.setTimer }),
 		...(opts.retryDelayMs === undefined ? {} : { retryDelayMs: opts.retryDelayMs }),
+		...(opts.now === undefined ? {} : { now: opts.now }),
 	});
+	const push = start();
 	openedPushes.push(push);
-	return { store, push, authValues, generateCalls };
+	return { store, push, start, authValues, generateCalls };
 }
 
 function manualTimers() {
@@ -784,6 +787,131 @@ describe("app push second try", () => {
 		} finally {
 			push.stop();
 		}
+	});
+});
+
+describe("a stored notice push", () => {
+	const MINUTE = 60_000;
+	function owedRig(send: (attempt: number) => Promise<SendResult>) {
+		let at = Date.parse("2026-12-27T10:00:00Z");
+		const bodies: string[] = [];
+		const rig = fixture({
+			now: () => at,
+			send: (_subscription, payload) => {
+				bodies.push(payloadSchema.parse(JSON.parse(payload)).body);
+				return send(bodies.length);
+			},
+		});
+		const chat = rig.store.resolve(appAddress("owed"), "/w");
+		const say = () => rig.store.append(chat.id, [{ id: crypto.randomUUID(), role: "system", parts: [{ type: "text", text: "due" }] }]);
+		const owe = (key = "reminder:1:a") => {
+			say();
+			rig.push.oweNotice(chat.id, { key, body: "A reminder is due" });
+		};
+		const left = () => rig.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM app_push_notices").get()?.n;
+		return { ...rig, chat, owe, left, bodies, pass: (ms: number) => void (at += ms) };
+	}
+	const refuse = () => Promise.reject(Object.assign(new Error("busy"), { statusCode: 503 }));
+
+	test("is sent by the next process when the first one died before it, once", async () => {
+		const r = owedRig(() => Promise.resolve(OK));
+		await r.push.register(SUBSCRIPTION, null);
+		r.owe();
+		r.push.stop();
+		const next = r.start();
+		await next.sendOwedNotices();
+		await next.sendOwedNotices();
+		expect(r.bodies).toEqual(["A reminder is due"]);
+		expect(r.left()).toBe(0);
+		next.stop();
+	});
+
+	test("is sent at most twice when the process dies during each send", async () => {
+		const r = owedRig(() => new Promise<SendResult>(() => {}));
+		await r.push.register(SUBSCRIPTION, null);
+		r.owe();
+		void r.push.sendOwedNotices();
+		await flush();
+		for (let i = 0; i < 3; i++) {
+			r.pass(MINUTE);
+			const next = r.start();
+			void next.sendOwedNotices();
+			await flush();
+		}
+		expect(r.bodies).toHaveLength(2);
+		expect(r.left()).toBe(0);
+	});
+
+	test("that was refused is sent again a minute later, also by the next process", async () => {
+		const r = owedRig((attempt) => (attempt === 1 ? refuse() : Promise.resolve(OK)));
+		await r.push.register(SUBSCRIPTION, null);
+		r.owe();
+		await r.push.sendOwedNotices();
+		r.push.stop();
+		const next = r.start();
+		await next.sendOwedNotices();
+		expect(r.bodies).toHaveLength(1);
+		r.pass(MINUTE);
+		await next.sendOwedNotices();
+		r.pass(MINUTE);
+		await next.sendOwedNotices();
+		expect(r.bodies).toHaveLength(2);
+		expect(r.left()).toBe(0);
+		next.stop();
+	});
+
+	test("is given up with a log line when the second send fails too", async () => {
+		const r = owedRig(refuse);
+		const lines: string[] = [];
+		const stream = new PassThrough();
+		stream.on("data", (chunk) => lines.push(String(chunk)));
+		await r.push.register(SUBSCRIPTION, null);
+		r.owe();
+		setLogStream(stream as unknown as NodeJS.WriteStream);
+		try {
+			for (let i = 0; i < 4; i++) {
+				await r.push.sendOwedNotices();
+				r.pass(MINUTE);
+			}
+		} finally {
+			setLogStream(null);
+		}
+		expect(r.bodies).toHaveLength(2);
+		expect(r.left()).toBe(0);
+		expect(lines.join("").split("stored push given up")).toHaveLength(2);
+	});
+
+	test("rings a device that already got it only once", async () => {
+		const r = owedRig((attempt) => (attempt === 2 ? refuse() : Promise.resolve(OK)));
+		await r.push.register(SUBSCRIPTION, null);
+		await r.push.register({ ...SUBSCRIPTION, endpoint: `${SUBSCRIPTION.endpoint}-b` }, null);
+		r.owe();
+		await r.push.sendOwedNotices();
+		r.pass(MINUTE);
+		await r.push.sendOwedNotices();
+		expect(r.bodies).toHaveLength(3);
+		expect(r.left()).toBe(0);
+	});
+
+	test("is not sent twice by two passes at the same time", async () => {
+		const r = owedRig(() => Promise.resolve(OK));
+		await r.push.register(SUBSCRIPTION, null);
+		r.owe();
+		await Promise.all([r.push.sendOwedNotices(), r.push.sendOwedNotices()]);
+		expect(r.bodies).toHaveLength(1);
+	});
+
+	test("is dropped when the operator has read the chat, or deleted it", async () => {
+		const r = owedRig(() => Promise.resolve(OK));
+		await r.push.register(SUBSCRIPTION, null);
+		r.owe();
+		r.store.db.run("UPDATE conversations SET read_seq = 99 WHERE id = ?", [r.chat.id]);
+		await r.push.sendOwedNotices();
+		r.owe("reminder:1:b");
+		r.store.deleteConversation(r.chat.id);
+		await r.push.sendOwedNotices();
+		expect(r.bodies).toEqual([]);
+		expect(r.left()).toBe(0);
 	});
 });
 

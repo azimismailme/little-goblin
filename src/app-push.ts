@@ -21,6 +21,7 @@ import type { TurnDone, TurnSink } from "./turn/sink.ts";
 export const APP_PUSH_VAPID = "app-push-vapid";
 const DELIVERIES_KEPT = 1000;
 const RETRY_DELAY_MS = 60_000;
+const NOTICE_SENDS = 2;
 
 const vapidSchema = z.object({
 	publicKey: z.string().min(1),
@@ -93,6 +94,7 @@ interface AppPushDeps {
 	android?: FcmSender;
 	retryDelayMs?: number;
 	setTimer?: (callback: () => void, delayMs: number) => Timer;
+	now?: () => number;
 }
 
 type RingMessage = Omit<FcmMessage, "installationId">;
@@ -120,6 +122,19 @@ export interface AppPush {
 		origin?: "foreground" | "background",
 	): Promise<void>;
 	notifyNotice(conversationId: string, notice: { key: string; body: string }): Promise<void>;
+	oweNotice(conversationId: string, notice: { key: string; body: string }): void;
+	sendOwedNotices(): Promise<void>;
+}
+
+const missedSchema = z.array(z.string());
+
+interface OwedNotice {
+	key: string;
+	conversationId: string;
+	body: string;
+	sends: number;
+	missed: string | null;
+	read: number;
 }
 
 function endpointHash(endpoint: string): string {
@@ -209,6 +224,19 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		`INSERT OR IGNORE INTO app_android_push_deliveries (notification_key, installation_id)
 		 SELECT ?, installation_id FROM app_android_push_devices WHERE installation_id = ?`,
 	);
+	const qOwe = db.query(
+		`INSERT OR IGNORE INTO app_push_notices (notification_key, conversation_id, body, seq, due_at)
+		 VALUES (?, ?, ?, ?, ?)`,
+	);
+	const qOwed = db.query<OwedNotice, [string]>(
+		`SELECT n.notification_key AS key, n.conversation_id AS conversationId, n.body, n.sends, n.missed,
+			c.read_seq >= n.seq AS read
+		 FROM app_push_notices n JOIN conversations c ON c.id = n.conversation_id
+		 WHERE n.due_at <= ? ORDER BY n.rowid`,
+	);
+	const qSettled = db.query("DELETE FROM app_push_notices WHERE notification_key = ?");
+	const qSending = db.query("UPDATE app_push_notices SET sends = ?, due_at = ? WHERE notification_key = ?");
+	const qMissed = db.query("UPDATE app_push_notices SET missed = ?, due_at = ? WHERE notification_key = ?");
 	const registerAndroid = db.transaction((registration: AppAndroidPushRegistration) => {
 		const { installationId, token } = registration;
 		qAndroidPreviousId.run(token, installationId);
@@ -227,6 +255,8 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 	const inFlight = new Map<string, Promise<void>>();
 	const retryTimers = new Map<string, Timer>();
 	const unrecorded = new Set<string>();
+	const sendingNotices = new Set<string>();
+	const now = deps.now ?? Date.now;
 	let stopped = false;
 
 	function recordDelivery(key: string, device: string, record: () => void): void {
@@ -302,11 +332,64 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 	}
 
 	async function notifyNotice(conversationId: string, notice: { key: string; body: string }): Promise<void> {
+		const args = noticeRing(conversationId, notice);
+		if (args !== null) await ring(...args);
+	}
+
+	function noticeRing(
+		conversationId: string,
+		notice: { key: string; body: string },
+	): [RingMessage, RingOptions] | null {
 		const appId = appIdOf(conversationId);
-		if (appId === null || deps.store.get(conversationId) === null) return;
-		await ring(
+		if (appId === null || deps.store.get(conversationId) === null) return null;
+		return [
 			{ title: "goblin", body: notice.body, url: `/app/c/${appId}`, tag: notice.key },
 			{ ttl: 3600, fields: { conversation: conversationId, outcome: "notice" } },
+		];
+	}
+
+	async function sendOwed(owed: OwedNotice): Promise<void> {
+		const fields = { key: owed.key, conversation: owed.conversationId };
+		const args = noticeRing(owed.conversationId, owed);
+		if (args === null || owed.read !== 0) {
+			qSettled.run(owed.key);
+			log.info("stored push dropped — chat already read or without an app page", fields);
+			return;
+		}
+		const only = owed.missed === null ? null : new Set(missedSchema.parse(JSON.parse(owed.missed)));
+		if (owed.sends >= NOTICE_SENDS) {
+			qSettled.run(owed.key);
+			log.warn("stored push given up — its last send never reported back", undefined, { ...fields, sends: owed.sends });
+			return;
+		}
+		const sends = owed.sends + 1;
+		const nextTry = () => new Date(now() + retryDelayMs).toISOString();
+		qSending.run(sends, nextTry(), owed.key);
+		const missed = await runAttempt(...args, only);
+		if (missed.size === 0) {
+			qSettled.run(owed.key);
+		} else if (sends >= NOTICE_SENDS) {
+			qSettled.run(owed.key);
+			log.warn("stored push given up", undefined, { ...fields, sends, devices: missed.size });
+		} else {
+			qMissed.run(JSON.stringify([...missed]), nextTry(), owed.key);
+		}
+	}
+
+	async function sendOwedNotices(): Promise<void> {
+		if (stopped) return;
+		const due = qOwed.all(new Date(now()).toISOString()).filter((owed) => !sendingNotices.has(owed.key));
+		for (const owed of due) sendingNotices.add(owed.key);
+		await Promise.all(
+			due.map(async (owed) => {
+				try {
+					await sendOwed(owed);
+				} catch (err) {
+					log.warn("stored push failed — stays owed", err, { key: owed.key, conversation: owed.conversationId });
+				} finally {
+					sendingNotices.delete(owed.key);
+				}
+			}),
 		);
 	}
 
@@ -538,6 +621,10 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		},
 		notifyDone,
 		notifyNotice,
+		oweNotice(conversationId, notice) {
+			qOwe.run(notice.key, conversationId, notice.body, deps.store.lastSeq(conversationId) ?? 0, new Date(now()).toISOString());
+		},
+		sendOwedNotices,
 	};
 }
 

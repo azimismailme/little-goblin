@@ -43,6 +43,7 @@ import type {
 	openTelegramInbox} from "./inbox.ts";
 import { validatedInboxMedia } from './inbox.ts';
 import type { InboxEntry, InboxPayload } from './inbox.ts';
+import { outsideTextOrigins } from "./outside-text.ts";
 import type { PingStore } from "./pings.ts";
 import { sendRefusal } from "./refusals.ts";
 import { messageText } from "./rich-text.ts";
@@ -148,6 +149,7 @@ export interface BufferedItem {
 	chatId: number;
 	parts: GoblinMessage["parts"];
 	replyTo: number | undefined;
+	outside?: string[] | undefined;
 	quoted?:
 		| {
 				messageId: number;
@@ -172,6 +174,7 @@ export interface IntakeEnv {
 	apiRoot: string | undefined;
 	token: string;
 	botUsername: string;
+	botUserId: number;
 	titleAttempts: Set<string>;
 	buffer: CoalescingBuffer<BufferedItem>;
 	intake: Map<string, Promise<void>>;
@@ -557,6 +560,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 									}),
 						}
 					: undefined;
+	const outside = outsideTextOrigins(msg, quotedReply, deps.configRef.current.operators, env.botUserId);
 	const payload: InboxPayload = {
 		conversationId: pingedConv ?? lane,
 		chatId: msg.chat.id,
@@ -565,6 +569,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 		text,
 		media,
 		mediaError: mediaError === null ? null : String(mediaError),
+		...(outside.length > 0 ? { outside } : {}),
 		...(quoted !== undefined ? { quoted } : {}),
 	};
 	try {
@@ -584,7 +589,7 @@ export function handleMessageDurably(env: IntakeEnv, msg: Message, updateId: num
 }
 
 function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Promise<void> {
-	const { conversationId: convId, text, media, mediaError, messageId, quoted } = payload;
+	const { conversationId: convId, text, media, mediaError, messageId, quoted, outside } = payload;
 	const { deps } = env;
 	const release = env.buffer.hold(convId);
 	return enqueueIntake(env.intake, convId, async () => {
@@ -671,6 +676,7 @@ function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Pr
 			parts,
 			chatId: payload.chatId,
 			replyTo: messageId,
+			...(outside !== undefined ? { outside } : {}),
 			...(quoted !== undefined ? { quoted } : {}),
 			textIndex,
 			hasText,

@@ -31,7 +31,7 @@ import { makeHc } from "./hc.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { paths } from "./home-layout.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
-import { sleep, waitUntil } from "./testkit.ts";
+import { fakeTimers, waitUntil } from "./testkit.ts";
 
 
 let dirs: string[] = [];
@@ -147,14 +147,15 @@ describe("delegation watcher", () => {
 				return Promise.resolve(h.agents.get(name) ?? null);
 			},
 		};
+		using clock = fakeTimers();
 		const w = startDelegationLifecycle(h.deps, 5);
 		try {
-			await waitUntil(() => gets >= 3, "boot scan plus two ticks");
+			await clock.until(() => gets >= 3, "boot scan plus two ticks", 5);
 		} finally {
 			await w.stopTicker();
 		}
 		const seen = gets;
-		await sleep(30);
+		await clock.advance(5, 5);
 		expect(gets).toBe(seen);
 	});
 

@@ -6,11 +6,11 @@
 // catalog's sanctioned link-following is untouched. ENOENT degrades to
 // null/[]; every other error propagates.
 
-import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import type { Dirent, Stats } from 'node:fs';
 import { isAbsolute, join, relative, sep } from "node:path";
 import { loadCatalog, parseSkill, readHead } from "./agent/skills.ts";
-import { LEVELS, log } from './log.ts';
+import { LEVELS, log, logFiles } from './log.ts';
 import type { LogLevel } from './log.ts';
 import { shownFingerprint } from "./skill-fingerprint.ts";
 import { readSkillUsage } from "./skill-usage.ts";
@@ -669,30 +669,33 @@ const DEFAULT_LOG_WINDOW = 512 * 1024;
 // is dropped content, reported the same way.
 export function tailLog(logFile: string, opts: LogTailOptions): LogTailResponse {
 	const windowBytes = opts.windowBytes ?? DEFAULT_LOG_WINDOW;
-	let size: number;
-	try {
-		size = statSync(logFile).size;
-	} catch (e) {
-		if (isErrno(e) && e.code === "ENOENT") {
-			return { lines: [], truncated: false, scannedBytes: 0, matched: 0 };
+	const chunks: string[][] = [];
+	let scannedBytes = 0;
+	let windowCut = false;
+	for (const file of logFiles(logFile)) {
+		const room = windowBytes - scannedBytes;
+		if (room <= 0) {
+			windowCut = true;
+			break;
 		}
-		throw e;
+		const fd = openSync(file, "r");
+		try {
+			const { size } = fstatSync(fd);
+			const start = Math.max(0, size - room);
+			const buf = Buffer.alloc(size - start);
+			const read = readSync(fd, buf, 0, buf.length, start);
+			const lines = buf.subarray(0, read).toString("utf8").split("\n");
+			if (start > 0 || read < buf.length) {
+				windowCut = true;
+				lines.shift();
+			}
+			chunks.unshift(lines);
+			scannedBytes += buf.length;
+		} finally {
+			closeSync(fd);
+		}
 	}
-	const start = Math.max(0, size - windowBytes);
-	const len = size - start;
-	const buf = Buffer.alloc(len);
-	const fd = openSync(logFile, "r");
-	let read: number;
-	try {
-		read = readSync(fd, buf, 0, len, start);
-	} finally {
-		closeSync(fd);
-	}
-	// A short read means the file shrank under stat — report truncation
-	// rather than guess.
-	const windowCut = start > 0 || read < len;
-	const rawLines = buf.subarray(0, read).toString("utf8").split("\n");
-	if (windowCut && rawLines.length > 0) rawLines.shift();
+	const rawLines = chunks.flat();
 
 	const q = opts.q?.toLowerCase() ?? null;
 	const qEscaped = q === null ? null : JSON.stringify(q).slice(1, -1);
@@ -736,7 +739,7 @@ export function tailLog(logFile: string, opts: LogTailOptions): LogTailResponse 
 	return {
 		lines,
 		truncated: windowCut || discarded > 0 || matching.length > limit,
-		scannedBytes: len,
+		scannedBytes,
 		matched: matching.length,
 	};
 }

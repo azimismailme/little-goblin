@@ -277,7 +277,7 @@ export function LogView({ token }: { token: string | null }) {
 
 	return (
 		<div className="ops logpage">
-			<h2 className="ops-h2">Log</h2>
+			<h2 className="ops-h2 phone-title">Log</h2>
 			<div className="log-controls">
 				<div className="log-levels" role="group" aria-label="level filter">
 					{LEVEL_CHIPS.map((c) => (

@@ -29,7 +29,7 @@ const mailDecisionBody = z.discriminatedUnion("action", [
 ]);
 const botDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
 const actionDecisionBody = z.strictObject({
-	action: z.enum(["approve", "decline"]),
+	action: z.enum(["approve", "decline", "stop"]),
 	key: z.uuid().optional(),
 	brief: z.string().optional(),
 });
@@ -123,6 +123,7 @@ export function approvalsBody(
 			state: request.state,
 			createdAt: request.createdAt,
 		})) ?? [],
+		workingActions: deps.approvals.action?.workingIds() ?? [],
 		serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 	};
 }
@@ -285,6 +286,9 @@ export async function handleApprovalsRoute(
 			log.info("app bot proposal decision refused", { proposal: id, action: body.action, reason: "name-taken" });
 			return Response.json({ error: BOT_NAME_TAKEN }, { status: 409, headers: NO_STORE });
 		}
+		if (outcome.kind === "approved" || outcome.kind === "declined") {
+			deps.runtime.emitConversationHistory(outcome.proposal.conversationId);
+		}
 		log.info("app bot proposal decision", { proposal: id, action: body.action, outcome: outcome.kind });
 		const response: AppApprovalDecisionResponse =
 			outcome.kind === "approved"
@@ -374,13 +378,17 @@ export async function handleApprovalsRoute(
 			}
 			try {
 				deps.store.append(request.conversationId, [noticeMessage(`Declined: action ${id} (${request.tool}) did not run.`)]);
+				deps.runtime.emitConversationHistory(request.conversationId);
 			} catch (err) {
 				log.warn("action request notice failed", err, { request: id, conversation: request.conversationId, tool: request.tool });
 			}
 			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "declined", actor: APP_ACTOR });
 			return Response.json({ status: "declined" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
 		}
-		const status = await deps.runtime.runActionRequest(id, APP_ACTOR, parsed.data.key);
+		if (parsed.data.action === "stop") await deps.runtime.stopActionRequest(id);
+		const status = parsed.data.action === "stop"
+			? "stopped"
+			: await deps.runtime.runActionRequest(id, APP_ACTOR, parsed.data.key);
 		if (status === "restarting") {
 			return Response.json(
 				{ error: "Goblin is restarting — approve it again in a moment" },
@@ -395,7 +403,7 @@ export async function handleApprovalsRoute(
 		const responseStatus: AppActionDecisionResponse["status"] =
 			status === "settled"
 				? "settled"
-				: request.state === "done" || request.state === "failed" || request.state === "uncertain" || request.state === "expired"
+				: request.state === "done" || request.state === "failed" || request.state === "uncertain" || request.state === "stopped" || request.state === "expired"
 					? request.state
 					: "settled";
 		const response: AppActionDecisionResponse = {

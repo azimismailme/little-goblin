@@ -9,9 +9,14 @@ import type { ConfigRef } from "../config.ts";
 import type { TtsConfig } from "../config-schema.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { isHandoverCard } from "../handover-message.ts";
+import type { Asks } from "../asks.ts";
+import { channelOf } from "../conversation-address.ts";
+import { log } from "../log.ts";
 import type { ProgramsStore } from "../programs.ts";
 import type { Runtime } from "../runtime.ts";
+import { withdrawnFire } from "../scheduler.ts";
 import type { SchedulerDeps } from "../scheduler.ts";
+import { makeSelfWakes } from "../self-wakes.ts";
 import type { SourceStore } from "../sources.ts";
 import type { System1Client } from "../system1.ts";
 import { openPings } from "../tg/pings.ts";
@@ -32,6 +37,7 @@ export interface DeliveryDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	push: AppPush;
+	asks: Asks;
 	/** The System One gate: the wake follow-up gate, and (fail-open,
 	 *  unscored absent) the watcher-event scorer on the firing deps. */
 	gate: System1Client | null;
@@ -47,7 +53,7 @@ export interface Delivery {
 	 *  same delivery surface at call time. Never spread it — a spread
 	 *  snapshots delivery/bell before the telegram attach ever lands. */
 	wakeDeps: WakeDeps;
-	rewireWake(api: WakeApi): void;
+	rewireWake: (api: WakeApi) => void;
 	dispatcher: WakeDispatcher;
 	/** The scheduler's firing deps — laid onto wakeDeps by
 	 *  Object.assign, riding the same identity. */
@@ -79,6 +85,32 @@ export function wireDelivery(deps: DeliveryDeps): Delivery {
 		Object.assign(wakeDeps, makeWakeDeps({ ...wakeBase, api }));
 	};
 
+	const selfWakes = makeSelfWakes({
+		store: deps.store,
+		asks: deps.asks,
+		announce: (conversationId, ask) => {
+			const conv = deps.store.get(conversationId);
+			if (conv === null) return;
+			if (channelOf(conversationId) !== "app") {
+				if (wakeDeps.delivery === undefined) {
+					log.warn("self-wake question not sent — telegram channel unavailable", { conversation: conversationId, ask: ask.id });
+					return;
+				}
+				const sink = wakeDeps.delivery(conv);
+				sink.onTextDelta(ask.question);
+				void Promise.resolve(sink.onDone({ kind: "completed" })).catch((err: unknown) => {
+					log.error("self-wake question not sent", err, { conversation: conversationId, ask: ask.id });
+				});
+				return;
+			}
+			deps.runtime.emitConversationHistory(conversationId);
+			deps.push.notifyNotice(conversationId, { key: `self-wake:${ask.id}`, body: "Goblin asks if it may continue" }).catch((err: unknown) => {
+				log.warn("self-wake question push failed", err, { ask: ask.id });
+			});
+		},
+	});
+	wakeDeps.selfWakes = selfWakes;
+
 	// Durable wake delivery — the dispatcher owns record→commit→submit
 	// and the journal-run ownership the runtime announces through its
 	// mounted hooks. Built after wakeDeps (the sinks it uses) and
@@ -89,15 +121,24 @@ export function wireDelivery(deps: DeliveryDeps): Delivery {
 		wakes: deps.wakes,
 		journal: deps.journal,
 		runtime: deps.runtime,
-		sinkFor: (conv, trigger) => isHandoverCard(trigger.parts)
-			? appMediaSink(conv.id, { append: (messages, opts) => deps.store.append(conv.id, messages, opts) })
-			: sinkFor(wakeDeps, conv),
+		selfWakes,
+		sinkFor: (conv, trigger, { program }) => {
+			if (isHandoverCard(trigger.parts)) {
+				return appMediaSink(conv.id, { append: (messages, opts) => deps.store.append(conv.id, messages, opts) });
+			}
+			const sink = sinkFor(wakeDeps, conv);
+			if (program !== undefined) sink.withdrawn = () => withdrawnFire(deps.programs, program);
+			return sink;
+		},
+		holds: (conv, { program }) =>
+			program !== undefined && channelOf(conv.id) !== "app" && wakeDeps.delivery === undefined,
 		deferStart: true,
 	});
 	// The scheduler rides the SAME wakeDeps object — a spread here
 	// would snapshot delivery/bell before the telegram attach lands.
 	const firingDeps: SchedulerDeps = Object.assign(wakeDeps, {
 		programs: deps.programs,
+		wakes: deps.wakes,
 		...(deps.sources === undefined ? {} : { sources: deps.sources }),
 		// The System One gate doubles as the watcher-event scorer
 		// (fail-open) — unscored absent.

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { checkInjection, verdictLine } from "./injection.ts";
 import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
@@ -7,11 +7,14 @@ import type { MailHit } from "./mail.ts";
 import { programBotId } from "./program-owner.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
-import { wakeFreshRun, wakeTarget, type WakeDeps } from "./wake.ts";
-import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } from "./programs.ts";
+import { wakeFreshRun, wakeTarget } from "./wake.ts";
+import type { WakeDeps } from "./wake.ts";
+import { latestFireAtOrBefore, missedCount } from "./programs.ts";
+import type { Program, ProgramsStore } from "./programs.ts";
 import { programChatOnRecord } from "./program-alerts.ts";
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
+import type { Message } from "./message.ts";
 import { appAddress } from "./conversation-address.ts";
 import { formatArrival } from "./message-context.ts";
 import { localTime } from "./local-time.ts";
@@ -20,12 +23,15 @@ import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
 import type { SourceStore } from "./sources.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
+import type { FiredProgram, WakeStore } from "./wake-store.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
-import { after, every, type Timer } from "./timing.ts";
+import { after, every } from "./timing.ts";
+import type { Timer } from "./timing.ts";
 
 export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
 	sources?: SourceStore;
+	wakes?: Pick<WakeStore, "recordAppended">;
 	flushScheduleAlerts?(): void;
 	flushReminders?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
@@ -144,6 +150,69 @@ function ladderFor(deps: SchedulerDeps): RetryLadder {
 	return ladder;
 }
 
+interface OpenRuns {
+	runs: Map<number, "waiting" | "running">;
+	heldFor: number | null;
+}
+
+const OVERLAP_SKIP = "the previous run had not finished";
+
+const openRuns = new WeakMap<ProgramsStore, Map<number, OpenRuns>>();
+
+function openRunsOf(deps: SchedulerDeps, programId: number): OpenRuns {
+	let programs = openRuns.get(deps.programs);
+	if (programs === undefined) {
+		programs = new Map();
+		openRuns.set(deps.programs, programs);
+	}
+	let open = programs.get(programId);
+	if (open === undefined) {
+		open = { runs: new Map(), heldFor: null };
+		programs.set(programId, open);
+	}
+	return open;
+}
+
+function closeRun(deps: SchedulerDeps, programId: number, runId: number): void {
+	const open = openRunsOf(deps, programId);
+	open.runs.delete(runId);
+	if (open.runs.size === 0 && open.heldFor === null) openRuns.get(deps.programs)?.delete(programId);
+}
+
+function heldByOpenRun(deps: SchedulerDeps, program: Program, scheduledFor: Date, now: Date): boolean {
+	const open = openRunsOf(deps, program.id);
+	if (open.runs.size === 0) {
+		openRuns.get(deps.programs)?.delete(program.id);
+		return false;
+	}
+	const fields = {
+		program: program.id,
+		name: program.name,
+		scheduledFor: scheduledFor.toISOString(),
+		openRuns: [...open.runs.keys()],
+	};
+	if ([...open.runs.values()].includes("waiting")) {
+		const nextRun = deps.programs.advancePastDue(program.id, now);
+		deps.programs.markSkipped(program.id, now, OVERLAP_SKIP);
+		open.heldFor = null;
+		log.warn("program skipped — an earlier run still waits to start", { ...fields, nextRun });
+		return true;
+	}
+	if (open.heldFor === scheduledFor.getTime()) return true;
+	const replaced = open.heldFor !== null || program.nextRun !== scheduledFor.toISOString();
+	open.heldFor = scheduledFor.getTime();
+	if (replaced) {
+		deps.programs.markSkipped(program.id, now, OVERLAP_SKIP);
+		log.warn("program skipped — only the newest due run waits for the running one", {
+			...fields,
+			firstMissedAt: program.nextRun,
+		});
+	} else {
+		log.info("program waits — its previous run is still going", fields);
+	}
+	return true;
+}
+
 interface PendingCursorWrite {
 	/** The fenced occurrence — the due row's next_run at fire time. */
 	nextRun: string;
@@ -253,6 +322,7 @@ export function fireScheduled(
 		});
 	}
 	const scheduledFor = latestFireAtOrBefore(program.cron, new Date(program.nextRun), now);
+	if (heldByOpenRun(deps, program, scheduledFor, now)) return;
 	const lateMs = Math.max(0, now.getTime() - scheduledFor.getTime());
 	const graceMinutes = program.maxLatenessMinutes;
 	const runId = deps.programs.runs.start(program.id, scheduledFor, now);
@@ -326,6 +396,32 @@ export function fireWebhook(
 	return landed;
 }
 
+interface UnsavedMailCheckpoint {
+	from: string | null;
+	revision: number;
+	checkpoint: string;
+	at: Date;
+}
+
+const unsavedMailCheckpoints = new WeakMap<ProgramsStore, Map<number, UnsavedMailCheckpoint>>();
+
+function retryUnsavedCheckpoint(deps: SchedulerDeps, program: Program): boolean {
+	const pending = unsavedMailCheckpoints.get(deps.programs);
+	const unsaved = pending?.get(program.id);
+	if (pending === undefined || unsaved === undefined) return false;
+	const about = { program: program.id, name: program.name };
+	const moved = unsaved.revision !== program.mailRevision || unsaved.from !== program.mailHistoryId;
+	if (moved || !deps.programs.setMailHistory(program.id, unsaved.checkpoint, unsaved.revision)) {
+		pending.delete(program.id);
+		log.info("unsaved mail checkpoint dropped — the program changed", about);
+		return !moved;
+	}
+	pending.delete(program.id);
+	deps.programs.markFired(program.id, unsaved.at);
+	log.info("mail checkpoint saved on retry — nothing fired again", about);
+	return true;
+}
+
 // Mail: the checkpoint follows fired records. A fire that does not
 // land holds the checkpoint — matches are real events that cannot be
 // regenerated, so they retry next poll. The checkpoint write follows
@@ -346,6 +442,7 @@ export async function fireMail(
 		});
 		return;
 	}
+	if (retryUnsavedCheckpoint(deps, program)) return;
 	if (hits.length === 0 || !program.enabled) {
 		// CAS: a mid-poll edit re-baselines — the empty poll's cursor
 		// must not resurrect the old filter's checkpoint over it.
@@ -402,7 +499,7 @@ export async function fireMail(
 		}
 		return;
 	}
-	const landed = fireProgram(deps, admitted, "mail", event, now);
+	const landed = fireProgram(deps, admitted, "mail", event, now, undefined, undefined, undefined, mailKey(hits));
 	if (!landed) {
 		log.error("mail fire did not land — checkpoint held, matches retry next poll", undefined, {
 			program: program.id,
@@ -411,7 +508,20 @@ export async function fireMail(
 		});
 		return;
 	}
-	if (!deps.programs.setMailHistory(program.id, checkpoint, program.mailRevision)) {
+	let saved: boolean;
+	try {
+		saved = deps.programs.setMailHistory(program.id, checkpoint, program.mailRevision);
+	} catch (err) {
+		const pending = unsavedMailCheckpoints.get(deps.programs) ?? new Map<number, UnsavedMailCheckpoint>();
+		unsavedMailCheckpoints.set(deps.programs, pending);
+		pending.set(program.id, { from: program.mailHistoryId, revision: program.mailRevision, checkpoint, at: now });
+		log.error("mail fired but its checkpoint was not saved — the save is retried next poll, the mail is not fired again", err, {
+			program: program.id,
+			name: program.name,
+		});
+		throw err;
+	}
+	if (!saved) {
 		// The fire landed under the old filter, but a filter edit raced
 		// it to the row — the edit's re-baseline (mail_history_id NULL,
 		// revision bumped) wins over this checkpoint, or backlog matching
@@ -431,6 +541,10 @@ export async function fireMail(
 		name: program.name,
 		matches: hits.length,
 	});
+}
+
+function mailKey(hits: readonly MailHit[]): string {
+	return createHash("sha256").update(JSON.stringify(hits.map((h) => h.id))).digest("hex");
 }
 
 // Appends the verdict line the goblin-mail wrapper prints. No gate =
@@ -532,6 +646,7 @@ function fireProgram(
 	scheduledFor?: Date,
 	decorateSink?: (base: TurnSink, conv: Conversation) => TurnSink,
 	runId?: number,
+	eventKey: string = randomUUID(),
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
 	const scheduleAppRun =
@@ -581,11 +696,15 @@ function fireProgram(
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
 	// sees it — every other member delegates through the prototype.
+	const { wakes } = deps;
 	const firing: WakeDeps = {
 		...deps,
+		...(trigger === "schedule" || wakes === undefined
+			? {}
+			: { land: (conv: Conversation, message: Message) => landEvent(deps.store, wakes, program, trigger, eventKey, conv, message) }),
 		runtime: sinkDecoratingRuntime(deps.runtime, (sink, conv) => {
 			const decorated = decorateSink?.(sink, conv) ?? sink;
-			decorated.withdrawn = () => withdrawnFire(deps, program);
+			decorated.withdrawn = () => withdrawnFire(deps.programs, program);
 			return decorated;
 		}),
 	};
@@ -602,8 +721,36 @@ function fireProgram(
 	return landed;
 }
 
-function withdrawnFire(deps: SchedulerDeps, program: Program): string | null {
-	const current = deps.programs.get(program.id);
+function landEvent(
+	store: SchedulerDeps["store"],
+	wakes: NonNullable<SchedulerDeps["wakes"]>,
+	program: Program,
+	trigger: ProgramTrigger,
+	eventKey: string,
+	conv: Conversation,
+	message: Message,
+): number | null {
+	const landed = wakes.recordAppended(
+		{
+			sourceKey: `program:${program.id}:${trigger}:${eventKey}`,
+			conversationId: conv.id,
+			kind: "program",
+			text: message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+			facts: { program: { id: program.id, name: program.name } },
+			origin: trigger,
+			replay: true,
+		},
+		message.id,
+		() => void store.append(conv.id, [message]),
+	);
+	if (landed === null) {
+		log.warn("program event already accepted — not run again", { program: program.id, trigger, conversation: conv.id });
+	}
+	return landed?.historySeq ?? null;
+}
+
+export function withdrawnFire(programs: Pick<ProgramsStore, "get">, program: FiredProgram): string | null {
+	const current = programs.get(program.id);
 	if (current?.enabled === true) return null;
 	const what = current === null ? "deleted" : "paused";
 	return `Not run: program "${program.name}" was ${what} before its turn started. Do not run that request.`;
@@ -622,8 +769,11 @@ function sinkDecoratingRuntime(
 	runtime: Runtime,
 	decorate: (base: TurnSink, conv: Conversation) => TurnSink,
 ): Runtime {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the object inherits every member from runtime
 	const shim = Object.create(runtime) as Runtime;
 	shim.submit = (conv, message, sink) => runtime.submit(conv, message, decorate(sink, conv));
+	shim.submitPersisted = (conv, message, sink, seq) =>
+		runtime.submitPersisted(conv, message, decorate(sink, conv), seq);
 	return shim;
 }
 
@@ -639,12 +789,14 @@ function attemptSchedule(
 	let submitted = false;
 	let decorated = false;
 	const decorate = scheduleRetrySink(deps, program, scheduledFor, delays, attempt, runId);
+	openRunsOf(deps, program.id).runs.set(runId, "waiting");
 	try {
 		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink, conv) => {
 			decorated = true;
 			return decorate(sink, conv);
 		}, runId) && decorated;
 	} finally {
+		if (!submitted) closeRun(deps, program.id, runId);
 		deps.programs.runs.finish(runId, submitted ? "submitted" : "submit_failed", now);
 	}
 }
@@ -671,6 +823,11 @@ function scheduleRetrySink(
 		const wrappedCallbacks = {
 			...base,
 			scheduledRunId: runId,
+			setAuthorityCheck: (...check: Parameters<NonNullable<TurnSink["setAuthorityCheck"]>>) => {
+				const open = openRunsOf(deps, program.id).runs;
+				if (open.has(runId)) open.set(runId, "running");
+				base.setAuthorityCheck?.(...check);
+			},
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
 				if (afterReport === null) {
@@ -702,6 +859,7 @@ function scheduleRetrySink(
 			},
 			onDone: (done: TurnDone) => {
 				const output = sawModelOutput;
+				closeRun(deps, program.id, runId);
 				// The base still receives the terminal status — its ordinary
 				// error notice is what the operator sees whether or not a
 				// retry follows; a notice that throws must not cost the rung.
@@ -787,6 +945,7 @@ function considerRetry(
 		});
 		return false;
 	}
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- attempt >= delays.length returned false above
 	const delayMs = delays[attempt]!;
 	log.info("schedule fire retry scheduled", {
 		program: program.id,
@@ -844,6 +1003,18 @@ function refire(
 	if (!fresh.enabled) {
 		log.info("schedule fire retry dropped — program disabled", { program: id, name });
 		deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
+		return;
+	}
+	const open = openRuns.get(deps.programs)?.get(id);
+	if (open !== undefined && open.runs.size > 0) {
+		log.warn("schedule fire retry dropped — a newer run of the program is open", {
+			program: id,
+			name,
+			run: runId,
+			openRuns: [...open.runs.keys()],
+		});
+		deps.programs.markSkipped(id, wallClock(deps), OVERLAP_SKIP);
+		deps.programs.runs.finish(runId, "turn_failed", wallClock(deps));
 		return;
 	}
 	attemptSchedule(deps, fresh, scheduledFor, new Date(), delays, attempt, runId);

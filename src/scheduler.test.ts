@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { DeliveryApi } from "./tg/delivery.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { openStore } from "./conversation.ts";
+import { ensureConversationSchema } from "./conversation-schema.ts";
 import { openSources } from "./sources.ts";
 import { appAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
@@ -31,7 +32,7 @@ import {
 	type SchedulerDeps,
 } from "./scheduler.ts";
 import { System1Error } from "./system1.ts";
-import { deferred, HeadlessSink, sleep, useHome, waitUntil } from "./testkit.ts";
+import { deferred, fakeTimers, HeadlessSink, useHome, waitUntil } from "./testkit.ts";
 
 let dirs: string[] = [];
 function tmpdirPath(): string {
@@ -215,6 +216,7 @@ describe("scoredMailEvent", () => {
 
 describe("scheduler", () => {
 	test("the ticker scans on its interval and stops scanning once stopped", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		let scans = 0;
 		const programs = h.deps.programs;
@@ -227,13 +229,13 @@ describe("scheduler", () => {
 		} as ProgramsStore;
 		const scheduler = startScheduler(h.deps, 10);
 		try {
-			await waitUntil(() => scans >= 3, "boot scan plus two ticks");
+			await clock.advance(10, 2);
+			expect(scans).toBe(3);
 		} finally {
 			scheduler.stop();
 		}
-		const seen = scans;
-		await sleep(30);
-		expect(scans).toBe(seen);
+		await clock.advance(10, 5);
+		expect(scans).toBe(3);
 	});
 
 	test("a telegram-targeted due program holds while delivery is unattached; app fires anyway", async () => {
@@ -433,6 +435,7 @@ describe("scheduler", () => {
 		const recovered = h.deps.programs.get(program.id)!;
 		expect(recovered.lastRun).not.toBeNull();
 		expect(new Date(recovered.nextRun!).getTime()).toBeGreaterThan(scanAt.getTime());
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
 		fireScheduled(deps, recovered, new Date(recovered.nextRun!));
 		expect(h.submitted).toHaveLength(2);
 		await closeSinks(h);
@@ -545,6 +548,7 @@ describe("scheduler", () => {
 			{ enabled: true },
 			new Date("2026-09-21T09:00:00"),
 		)!;
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
 		const fireAt = new Date(reEnabled.nextRun!);
 		fireScheduled(deps, h.deps.programs.get(program.id)!, fireAt);
 		expect(h.submitted).toHaveLength(2);
@@ -591,6 +595,7 @@ describe("scheduler", () => {
 		try {
 			// The row is due again on its new occurrence: the stale fence
 			// drops instead of writing the old cursor over the new schedule.
+			await h.submitted[0]!.sink.onDone({ kind: "completed" });
 			const fireAt = new Date(edited.nextRun!);
 			fireScheduled(deps, h.deps.programs.get(program.id)!, fireAt);
 			expect(h.submitted).toHaveLength(2);
@@ -603,6 +608,7 @@ describe("scheduler", () => {
 			// retried, never refired.
 			const nextDue = new Date(h.deps.programs.get(program.id)!.nextRun!);
 			failing = true;
+			await h.submitted[1]!.sink.onDone({ kind: "completed" });
 			fireScheduled(deps, h.deps.programs.get(program.id)!, nextDue);
 			expect(h.submitted).toHaveLength(3);
 			fireScheduled(deps, h.deps.programs.get(program.id)!, new Date(nextDue.getTime() + 30_000));
@@ -728,6 +734,92 @@ describe("scheduler", () => {
 	// The due query runs from a synchronous interval callback: a throw
 	// there is an uncaught exception (exit 1) and, five seconds later, the
 	// same throw on the restart's boot scan — a crash loop on one bad read.
+	describe("a schedule faster than its runs", () => {
+		const minute = (n: number) => new Date(Date.UTC(2026, 8, 20, 10, n, 5));
+		const overlapping = (h: Harness, runMode: "chat" | "fresh") => {
+			const pinned = h.store.resolve(appAddress("overlap"), "/w");
+			const program = h.deps.programs.create(
+				{ name: "busy", cron: "* * * * *", charter: "look", address: { target: pinned.id }, runMode },
+				new Date(Date.UTC(2026, 8, 20, 10, 0, 30)),
+			);
+			const fireAt = (n: number) => {
+				const fresh = h.deps.programs.get(program.id)!;
+				if (Date.parse(fresh.nextRun!) <= minute(n).getTime()) fireScheduled(h.deps, fresh, minute(n));
+			};
+			return { program, fireAt };
+		};
+
+		test.each(["chat", "fresh"] as const)(
+			"in %s mode one run waits for the running one and the rest are skipped",
+			async (runMode) => {
+				const h = harness();
+				const { program, fireAt } = overlapping(h, runMode);
+				fireAt(1);
+				h.submitted[0]!.sink.setAuthorityCheck?.(() => true);
+				fireAt(2);
+				expect(h.deps.programs.get(program.id)!.lastSkippedAt).toBeNull();
+				for (let n = 3; n <= 9; n++) fireAt(n);
+				expect(h.submitted).toHaveLength(1);
+				expect(h.deps.programs.get(program.id)).toMatchObject({
+					lastSkippedAt: minute(9).toISOString(),
+					lastSkipReason: "the previous run had not finished",
+				});
+				await h.submitted[0]!.sink.onDone({ kind: "completed" });
+				fireAt(9);
+				fireAt(9);
+				expect(h.submitted).toHaveLength(2);
+				expect(h.deps.programs.runs.latest(program.id)!.scheduledFor).toBe("2026-09-20T10:09:00.000Z");
+				await h.submitted[1]!.sink.onDone({ kind: "completed" });
+			},
+		);
+
+		test("while a run waits behind other work in its chat, later ones are skipped, not owed", async () => {
+			const h = harness();
+			const { program, fireAt } = overlapping(h, "chat");
+			fireAt(1);
+			for (let n = 2; n <= 5; n++) fireAt(n);
+			expect(h.submitted).toHaveLength(1);
+			expect(h.deps.programs.get(program.id)).toMatchObject({
+				nextRun: "2026-09-20T10:06:00.000Z",
+				lastSkipReason: "the previous run had not finished",
+			});
+			await h.submitted[0]!.sink.onDone({ kind: "completed" });
+			fireAt(5);
+			expect(h.submitted).toHaveLength(1);
+			fireAt(6);
+			expect(h.submitted).toHaveLength(2);
+			await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		});
+
+		test.each([
+			{ kind: "error", message: "boom" },
+			{ kind: "fenced" },
+			{ kind: "fenced", withdrawn: true },
+		] satisfies TurnDone[])("a run that ends as %o lets the next one start", async (done) => {
+			const h = harness();
+			const { fireAt } = overlapping(h, "fresh");
+			fireAt(1);
+			await h.submitted[0]!.sink.onDone(done);
+			fireAt(2);
+			expect(h.submitted).toHaveLength(2);
+			await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		});
+
+		test("a run that never landed does not block the next one", async () => {
+			const h = harness();
+			const { fireAt } = overlapping(h, "chat");
+			const submit = h.deps.runtime.submit;
+			h.deps.runtime.submit = () => {
+				throw new Error("db locked");
+			};
+			fireAt(1);
+			h.deps.runtime.submit = submit;
+			fireAt(2);
+			expect(h.submitted).toHaveLength(1);
+			await h.submitted[0]!.sink.onDone({ kind: "completed" });
+		});
+	});
+
 	test("a throwing due() is an error line, not an uncaught exception", () => {
 		const h = harness();
 		const programs = h.deps.programs;
@@ -1259,6 +1351,56 @@ describe("post-submit accounting (trigger-owned)", () => {
 		expect(after.nextRun).toBe(program.nextRun);
 	});
 
+	describe("a mail checkpoint that cannot be saved after the turn landed", () => {
+		function landedUnsaved() {
+			const h = harness();
+			const { programs } = h.deps;
+			const program = programs.create({
+				name: "bank watch",
+				mailFilter: "from:bank",
+				charter: "c",
+				address: { chatId: 1, threadId: null },
+			});
+			programs.setMailHistory(program.id, "100", program.mailRevision);
+			const save = programs.setMailHistory.bind(programs);
+			programs.setMailHistory = () => {
+				throw new Error("database is locked");
+			};
+			const poll = (checkpoint: string, ...ids: string[]) =>
+				fireMail(h.deps, programs.get(program.id)!, ids.map(hit), checkpoint, new Date());
+			return { h, program, poll, heal: () => { programs.setMailHistory = save; } };
+		}
+
+		test("does not fire the same mail again; only the save is retried, then new mail fires", async () => {
+			const { h, program, poll, heal } = landedUnsaved();
+			await expect(poll("120", "m1")).rejects.toThrow("database is locked");
+			await expect(poll("130", "m1", "m2")).rejects.toThrow("database is locked");
+			expect(h.submitted).toHaveLength(1);
+			heal();
+			await poll("130", "m1", "m2");
+			expect(h.submitted).toHaveLength(1);
+			expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("120");
+			expect(h.deps.programs.get(program.id)?.lastRun).not.toBeNull();
+			await poll("130", "m2");
+			expect(h.submitted).toHaveLength(2);
+			expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("130");
+			await closeSinks(h);
+		});
+
+		test("an edited filter wins over the unsaved checkpoint, and its mail fires", async () => {
+			const { h, program, poll, heal } = landedUnsaved();
+			await expect(poll("120", "m1")).rejects.toThrow("database is locked");
+			heal();
+			h.deps.programs.setMailFilter(program.id, "from:shop");
+			const edited = h.deps.programs.get(program.id)!;
+			h.deps.programs.setMailHistory(program.id, "115", edited.mailRevision);
+			await poll("140", "s1");
+			expect(h.submitted).toHaveLength(2);
+			expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("140");
+			await closeSinks(h);
+		});
+	});
+
 	test("a Telegram mail fire while the channel is off is held unscored, then fires once Telegram is back", async () => {
 		const h = harness();
 		const program = h.deps.programs.create({
@@ -1602,20 +1744,21 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("the ladder exhausts after the last delay — one warn, no further submits", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = ladderProgram(h);
 		const { captured, release } = capture();
 		try {
 			fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 			await h.submitted[0]!.sink.onDone(transientDone);
-			await waitUntil(() => h.submitted.length >= 2, "submit #2 lands");
+			await clock.advance(DELAYS[0]!);
 			expect(h.submitted).toHaveLength(2);
 			await h.submitted[1]!.sink.onDone(transientDone);
-			await waitUntil(() => h.submitted.length >= 3, "submit #3 lands");
+			await clock.advance(DELAYS[1]!);
 			expect(h.submitted).toHaveLength(3);
 			await h.submitted[2]!.sink.onDone(transientDone);
 			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("turn_failed");
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no 4th submit may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(3);
 			const exhausted = lines(captured).filter((l) => l.msg === "schedule fire retries exhausted");
 			expect(exhausted).toHaveLength(1);
@@ -1637,22 +1780,24 @@ describe("schedule fire retry ladder", () => {
 		],
 		["an error with unknown flags", { kind: "error", message: "boom" } as const],
 	])("no ladder rung on %s", async (_label, done) => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = ladderProgram(h);
 		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 		await h.submitted[0]!.sink.onDone(done);
-		await Bun.sleep(10); // negative window: 5× the 2ms retry delay — a rung would have landed
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 
 	test("model output through the sink disqualifies the retry", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = ladderProgram(h);
 		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 		const sink = h.submitted[0]!.sink;
 		sink.onTextDelta("partial answer");
 		await sink.onDone(transientDone);
-		await Bun.sleep(10); // negative window: 5× the 2ms retry delay — a retry would have landed
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 
@@ -1697,10 +1842,28 @@ describe("schedule fire retry ladder", () => {
 		// not per program: the second fire must not cancel the first.
 		const second = h.deps.programs.get(program.id)!;
 		const now2 = new Date(new Date(second.nextRun!).getTime() + 500);
-		fireScheduled(h.deps, second, now2, { retryDelaysMs: DELAYS });
+		fireScheduled(h.deps, second, now2, { retryDelaysMs: [200] });
 		await h.submitted[1]!.sink.onDone(transientDone);
-		await waitUntil(() => h.submitted.length >= 4, "submit #4 lands");
+		await waitUntil(() => h.submitted.length >= 3, "the first occurrence's retry lands");
+		await h.submitted[2]!.sink.onDone({ kind: "completed" });
+		await waitUntil(() => h.submitted.length >= 4, "the second occurrence's retry lands");
 		expect(h.submitted).toHaveLength(4);
+	});
+
+	test("a retry that comes due while a newer run is open is dropped, not run beside it", async () => {
+		const h = harness();
+		const program = ladderProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
+		const first = h.deps.programs.runs.latest(program.id)!;
+		await h.submitted[0]!.sink.onDone(transientDone);
+		const second = h.deps.programs.get(program.id)!;
+		fireScheduled(h.deps, second, new Date(second.nextRun!));
+		await waitUntil(
+			() => h.deps.programs.runs.get(first.id)!.status === "turn_failed",
+			"the first occurrence ends",
+		);
+		expect(h.submitted).toHaveLength(2);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
 	});
 
 	test("a retry-time storage failure logs and leaves the process alive", async () => {
@@ -1754,6 +1917,7 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("an onDone that lands after stop() arms no retry", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		const s = startScheduler(h.deps, 3_600_000);
 		const program = ladderProgram(h);
@@ -1763,7 +1927,7 @@ describe("schedule fire retry ladder", () => {
 			// (a sink's onDone can trail the stop by a full drain budget).
 			s.stop();
 			await h.submitted[0]!.sink.onDone(transientDone);
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no retry may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(1);
 		} finally {
 			s.stop();
@@ -1771,6 +1935,7 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("restarting does not revive an old sink's retry ladder", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		h.deps.programs.due = () => [];
 		const old = startScheduler(h.deps, 3_600_000);
@@ -1785,7 +1950,7 @@ describe("schedule fire retry ladder", () => {
 				transient: true,
 				modelCalls: 0,
 			});
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no retry may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(1);
 			fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 			await h.submitted[1]!.sink.onDone({
@@ -1794,7 +1959,7 @@ describe("schedule fire retry ladder", () => {
 				transient: true,
 				modelCalls: 0,
 			});
-			await waitUntil(() => h.submitted.length >= 3, "submit #3 lands");
+			await clock.advance(DELAYS[0]!);
 			expect(h.submitted).toHaveLength(3);
 		} finally {
 			next.stop();
@@ -1803,6 +1968,7 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("stop() clears a pending retry", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		// Start the scheduler first: its boot scan must find nothing due —
 		// the ladder below is armed by hand. The program (immediately due
@@ -1815,7 +1981,7 @@ describe("schedule fire retry ladder", () => {
 			await h.submitted[0]!.sink.onDone(transientDone);
 			s.stop();
 			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("interrupted");
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no retry may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(1);
 		} finally {
 			s.stop();
@@ -2068,6 +2234,91 @@ describe("fresh program runs", () => {
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 	});
 
+	async function ranAbout(h: Harness, program: Program, word: string, at = new Date()): Promise<string> {
+		const n = h.submitted.length;
+		fireScheduled(h.deps, program, at);
+		const chat = h.deps.programs.runs.latest(program.id)?.conversationId;
+		if (chat == null) throw new Error("fresh run has no chat");
+		h.store.append(chat, [userMessage([{ type: "text", text: `About ${word}.` }])]);
+		await submittedSink(h, n).onDone({ kind: "completed" });
+		return chat;
+	}
+
+	test("memory off takes a chat's older runs out of search, and memory on does not bring them back", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		const other = h.deps.programs.create(
+			{ name: "other", cron: "* * * * *", charter: "c", address: { target: h.store.resolve(appAddress("elsewhere"), "/w").id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const old = await ranAbout(h, program, "zanzibar");
+		await ranAbout(h, other, "madagascar");
+		expect(h.store.searchHistory("zanzibar", 10)).toHaveLength(1);
+
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		expect(h.store.get(old)?.memoryExcluded).toBe(true);
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		expect(h.store.searchHistory("madagascar", 10)).toHaveLength(1);
+
+		h.store.setMeta(pinned.id, { memoryExcluded: false });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		await ranAbout(h, program, "seychelles", new Date(Date.now() + 60_000));
+		expect(h.store.searchHistory("seychelles", 10)).toHaveLength(1);
+	});
+
+	test.each(["left the run history", "belongs to a deleted program"])("memory off still reaches an older run that %s", async (state) => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		await ranAbout(h, program, "zanzibar");
+		if (state === "left the run history") h.store.db.run("DELETE FROM program_runs");
+		else h.deps.programs.remove(program.id);
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+	});
+
+	test("older runs follow their program when its chat is deleted", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		await ranAbout(h, program, "zanzibar");
+		h.store.rollApp(config);
+		h.store.deleteConversation(pinned.id);
+		h.store.setMeta(h.deps.programs.get(program.id)!.target, { memoryExcluded: true });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+	});
+
+	test("a database from before this rule links the runs it still has to their chat", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		await ranAbout(h, program, "zanzibar");
+		h.store.db.run("ALTER TABLE conversations DROP COLUMN program_home");
+		ensureConversationSchema(h.store.db);
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+	});
+
+	test("the upgrade takes older runs out of search when their chat already had memory off", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		const other = h.deps.programs.create(
+			{ name: "other", cron: "* * * * *", charter: "c", address: { target: h.store.resolve(appAddress("elsewhere"), "/w").id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const target = "a".repeat(64);
+		for (const chat of [await ranAbout(h, program, "zanzibar"), await ranAbout(h, other, "madagascar")]) {
+			h.store.memoryQueue.enqueue(target, {
+				id: `exchange/${chat}/1/a`, content: "Operator: hi", timestamp: new Date().toISOString(), conversationId: chat, sourceIds: ["u1"],
+			});
+		}
+		h.store.db.run("ALTER TABLE conversations DROP COLUMN program_home");
+		h.store.db.run("UPDATE conversations SET memory_excluded = 1 WHERE id = ?", [pinned.id]);
+		expect(h.store.searchHistory("zanzibar", 10)).toHaveLength(1);
+
+		ensureConversationSchema(h.store.db);
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		expect(h.store.searchHistory("madagascar", 10)).toHaveLength(1);
+		expect(h.store.memoryQueue.counts(target).pending).toBe(1);
+	});
+
 	test.each([
 		["the pinned chat", true],
 		["only the newer roll", false],
@@ -2314,6 +2565,34 @@ describe("fresh program runs", () => {
 		runs.finish(runs.start(chat.id, new Date(at.getTime() + 120_000), at), "interrupted", at);
 		flush();
 		expect(bells).toEqual(["A scheduled job had a problem"]);
+	});
+
+	test("the log says delivered only when an alert was shown", () => {
+		const h = harness();
+		const runs = h.deps.programs.runs;
+		const { program } = freshProgram(h, { runMode: "chat" });
+		const at = new Date();
+		const silent = runs.start(program.id, at, at);
+		expect(runs.report(silent, "done", null, at)).toBe(true);
+		runs.finish(silent, "turn_completed", at, "Words.");
+		const shown = runs.start(program.id, new Date(at.getTime() + 60_000), at);
+		runs.finish(shown, "turn_failed", at);
+		const lines: string[] = [];
+		setLogWriter((_path, line) => void lines.push(line));
+		setLogFile("capture");
+		const notices: string[] = [];
+		try {
+			flushProgramAlerts(h.store.db, (text) => notices.push(text));
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
+		expect(notices).toHaveLength(1);
+		const said = lines.map((line) => JSON.parse(line) as { msg: string; runId: number }).map(({ msg, runId }) => ({ msg, runId }));
+		expect(said).toEqual([
+			{ msg: "scheduled execution alert not shown — nothing to say", runId: silent },
+			{ msg: "scheduled execution alert delivered", runId: shown },
+		]);
 	});
 
 	test("an alert whose notice rolls back does not ring until it is delivered", async () => {
@@ -3351,6 +3630,7 @@ describe("what a fire carries into the chat", () => {
 		["reasoning", (sink: TurnSink) => sink.onReasoningDelta("hm")],
 		["a tool call", (sink: TurnSink) => sink.onToolCall("bash", { command: "send" })],
 	] as const)("a turn that already showed %s is never fired again", async (_label, act) => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = h.deps.programs.create(
 			{ name: "once", cron: "* * * * *", charter: "c", address: { chatId: 1, threadId: null } },
@@ -3360,11 +3640,12 @@ describe("what a fire carries into the chat", () => {
 		const sink = h.submitted[0]!.sink;
 		act(sink);
 		await sink.onDone({ kind: "error", message: "fetch failed", modelCalls: 0, transient: true });
-		await Bun.sleep(10);
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 
 	test("a streamed chunk counts as output, so the turn is not fired again", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		h.deps.delivery = () => ({
 			delivery: "stream",
@@ -3383,7 +3664,7 @@ describe("what a fire carries into the chat", () => {
 		if (sink.delivery !== "stream") throw new Error("expected a streaming sink");
 		sink.onStreamChunk({ type: "start", messageId: "m1" });
 		await sink.onDone({ kind: "error", message: "fetch failed", modelCalls: 0, transient: true });
-		await Bun.sleep(10);
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 

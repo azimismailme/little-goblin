@@ -160,6 +160,12 @@ Rulings:
   skip through the scan, advance, log once; a skip is not a run, and
   occurrences skipped while disabled are skipped, not owed (re-enable
   recomputes from now).
+  A schedule can be faster than its own runs. Then at most one run of the
+  program waits: the newest due one, held on the row until the running one
+  ends. Occurrences it replaces are skipped, logged and stamped on the
+  program ("last skip"). While a run still waits behind other work in its
+  chat, a new occurrence is skipped at once. A retry that comes due while a
+  newer run is open is dropped (decided by the operator, 2026-12-27).
   Submit first, then the run-mark — a landed message is history even if
   the turn never ran; a throwing submit never landed: deliver the
   error, mark anyway — one attempt per occurrence. A failed run-mark
@@ -175,8 +181,18 @@ occurrences per program so a later fire cannot hide an earlier failure.
 Retries share the original occurrence. The schedule cursor still advances
 on an attempt. The program tool lists the latest execution separately. Listing by
 program id returns its retained executions, newest first.
-At service startup unfinished records become interrupted. Webhook
-and mail accounting remain unchanged.
+At service startup unfinished records become interrupted, also when the run
+still waited behind another turn. Webhook and mail events have no such record.
+
+**Mail and webhook events that wait at a restart** (decided by the operator,
+2026-12-27, #1346). An event that waited behind a busy turn runs once after
+the restart. The event and its chat message are stored together as a durable
+wake, so a restart neither loses it nor runs it twice. An event whose turn had
+started is an interrupted turn and does not run again. A stopped event stays
+stopped, and a paused or deleted program's event gets its "Not run" line. A
+Telegram event waits until Telegram is attached. If the chat went on in the
+meantime, the event's message moves to the end of the chat when it runs, so
+the prompt already sent does not change.
 
 **Task reports** belong to the scheduled inputs admitted to the current
 turn. Each can report once while its program remains enabled. A completed
@@ -202,7 +218,12 @@ operator hears about a fresh run only when it is blocked, fails, is
 unconfirmed, needs the operator, or passes a message with its report; a
 reported message posts a notice in the program's own chat that reads as a
 chat message: the program's name, the run's own words, and one link to its
-chat. The program's run history links each run to its chat, and the
+chat. When the run or the program's chat is off the record, the words stay out
+of every other chat, and so do the words of a run whose chat was deleted
+first: the notice says only that the program has news, by id
+when its chat is off the record, with the link.
+A private chat still gets its own program's words (operator, 2026-12-27,
+#1348). The program's run history links each run to its chat, and the
 approval card shows the run mode. The model picks the mode when it drafts a
 program: `chat` when every run should bring a message (a daily digest), `fresh` when the operator should hear only if something happens
 ("tell me if the price drops").
@@ -215,7 +236,8 @@ archived, the program is deleted, the target is Telegram, or the program
 belongs to a custom bot (operator, 2026-12-22, #1230). The terminal
 transition queues the alert. The scheduler delivers it on a subsequent
 scan and acknowledges it in the same database transaction as the chat
-entry. Once that transaction commits, the alert rings
+entry. The same transaction stores the push, so a restart cannot lose it
+(2026-12-27, #1369). Once that transaction commits, the alert rings
 the operator's devices with generic text (2026-12-21, #1191), so a quiet
 run's news arrives with the app closed. A chat run rings only when it never
 started (failed to submit, skipped as late): a turn that ended, even a forced
@@ -290,7 +312,12 @@ the weekday and hour, and only every Nth week or day since the first fire
 counts. Weeks start on Monday. After downtime the missed fires collapse into one notice; over
 an hour late it says when it was due. The chat notice reaches the model
 as a `[system event: Reminder: …]` line, and the prompt says it is a
-reminder the model set, not a message from the operator. A deleted ordinary
+reminder the model set, not a message from the operator. A repeating
+reminder set in a [marked chat](../GLOSSARY.md) marks the chat it posts into,
+from that notice on (#1299); one set in a clean chat marks nothing. Reminders
+stored before this rule have no record of that, so the upgrade marks one when
+its chat may have been marked first: a store that cannot tell takes the safe
+side. A deleted ordinary
 chat takes its reminders with it; a deleted roll of the Rolling chat hands
 them on (see the rule above). A reminder never posts where the
 operator does not look (operator, 2026-12-23, #1235). When its chat is

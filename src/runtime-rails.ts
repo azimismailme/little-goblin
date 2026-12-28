@@ -49,7 +49,7 @@ export interface AttemptScope {
 	record: RunRecord;
 	journal: TurnJournal | undefined;
 	progress: AttemptProgress;
-	sourceInputSeq(): number | null;
+	sourceInputSeq: () => number | null;
 	notifyAll(done: TurnDone): Promise<void>;
 	announcePreRunFailure(err: unknown): void;
 	shuttingDown(): boolean;
@@ -125,6 +125,9 @@ export async function overflowRail(
 	if (outcome.kind === "resume") {
 		a.record.stampRun("error", "undelivered");
 		outcome.recovery.ownedInputSeqs = [...a.ownedInputSeqs];
+		if (outcome.recovery.partial !== null) {
+			outcome.recovery.shownSeqs = a.snapshot.entries.map(({ seq }) => seq);
+		}
 		outcome.recovery.admissionExchangeExcluded = a.admissionExchangeExcluded;
 		outcome.recovery.fallback = a.record.fallback.trail;
 		outcome.recovery.skillsWritten = [...a.progress.skillsWritten];

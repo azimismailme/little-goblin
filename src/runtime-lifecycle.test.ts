@@ -7,7 +7,7 @@ import { Reviewer } from "./reviewer.ts";
 import { type ConversationEvent } from "./runtime-lanes.ts";
 import { Runtime, type RuntimeDeps, userMessage } from "./runtime.ts";
 import { foldSummary } from "./testkit/fake-summary.ts";
-import { deferred, RecordingSink, sleep, tmpDb, tmpDir, useHome, waitUntil } from "./testkit.ts";
+import { deferred, nextTurn, RecordingSink, tmpDb, tmpDir, useHome, waitUntil } from "./testkit.ts";
 import type { ScriptedModel } from "./testkit/turn-script.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { openTurnJournal } from "./turn-journal.ts";
@@ -237,7 +237,7 @@ test("shutdown waits for a running turn to finish writing", async () => {
 	const shutdown = building.runtime.shutdown().then(() => {
 		down = true;
 	});
-	await sleep(20);
+	await nextTurn();
 	expect(down).toBe(false);
 	gate.resolve();
 	await shutdown;
@@ -249,37 +249,43 @@ test("shutdown waits for a running turn to finish writing", async () => {
 describe("background skill review", () => {
 	function reviewing(r: ReturnType<typeof rig>, gate: Promise<void>, atGate: () => void) {
 		let reviews = 0;
-		r.runtime.setReviewer(
-			new Reviewer({
-				gate: {
-					decide: async () => {
-						atGate();
-						await gate;
-						return { answers: { correction: 1 }, inputTokens: 1, cost: 0 };
-					},
+		const reviewer = new Reviewer({
+			gate: {
+				decide: async () => {
+					atGate();
+					await gate;
+					return { answers: { correction: 1 }, inputTokens: 1, cost: 0 };
 				},
-				thresholds: { correction: 0.8, procedure: 0.8, reuse: 0.6 },
-				queueCap: 3,
-				evidence: { calls: 8, argChars: 300, outChars: 300 },
-				reviewModel: async () => {
-					reviews++;
-					throw new Error("no review model");
-				},
-				store: r.store,
-				skillsDir: tmpDir("goblin-runtime-lifecycle-skills-"),
-				proposedDir: tmpDir("goblin-runtime-lifecycle-proposed-"),
-				workspaceDir: tmpDir("goblin-runtime-lifecycle-workspace-"),
-				notify: async () => {},
-			}),
-		);
-		return () => reviews;
+			},
+			thresholds: { correction: 0.8, procedure: 0.8, reuse: 0.6 },
+			queueCap: 3,
+			evidence: { calls: 8, argChars: 300, outChars: 300 },
+			reviewModel: async () => {
+				reviews++;
+				throw new Error("no review model");
+			},
+			store: r.store,
+			skillsDir: tmpDir("goblin-runtime-lifecycle-skills-"),
+			proposedDir: tmpDir("goblin-runtime-lifecycle-proposed-"),
+			workspaceDir: tmpDir("goblin-runtime-lifecycle-workspace-"),
+			notify: async () => {},
+		});
+		const considerTurn = reviewer.considerTurn.bind(reviewer);
+		const considered: Promise<void>[] = [];
+		reviewer.considerTurn = (...args) => {
+			const work = considerTurn(...args);
+			considered.push(work);
+			return work;
+		};
+		r.runtime.setReviewer(reviewer);
+		return { reviews: () => reviews, settled: () => Promise.allSettled(considered) };
 	}
 
 	test.each(["nothing", "stop", "shutdown"] as const)("a finished turn is reviewed unless stopped: %s", async (how) => {
 		const r = rig();
 		const gate = deferred<void>();
 		const atGate = deferred<void>();
-		const reviews = reviewing(r, gate.promise, () => atGate.resolve());
+		const { reviews, settled } = reviewing(r, gate.promise, () => atGate.resolve());
 		reply(r.script, "answer");
 		expect((await submit(r, say("save this")).done).kind).toBe("completed");
 		await atGate.promise;
@@ -287,8 +293,7 @@ describe("background skill review", () => {
 		if (how === "stop") expect(r.runtime.stop(r.conv.id).reviewsCancelled).toBe(1);
 		if (how === "shutdown") await r.runtime.shutdown();
 		gate.resolve();
-		if (how === "nothing") await waitUntil(() => reviews() === 1, "the review starts");
-		else await sleep(50);
+		expect(await settled()).toHaveLength(1);
 		expect(reviews()).toBe(how === "nothing" ? 1 : 0);
 		await r.runtime.shutdown();
 		r.store.close();

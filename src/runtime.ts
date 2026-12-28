@@ -5,15 +5,20 @@ import { conversationWorkdir } from "./conversation-workdir.ts";
 import { fileActionTarget, sameActionTarget } from "./action-request-target.ts";
 import { hiddenTextRefusal } from "./hidden-text.ts";
 import { isHandoverCard } from "./handover-message.ts";
-import { isHosted, type Tool, type Tools } from "./tool.ts";
+import { isHosted } from "./tool.ts";
+import type { Tool, Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
-import { isClaudeStep, quoteRoleMarkers, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
-import { isAcpStep, type AcpStep } from "./agent/acp/mod.ts";
+import { isClaudeStep, quoteRoleMarkers } from "./agent/claude-code/mod.ts";
+import type { ClaudeEngine, ClaudeStep } from "./agent/claude-code/mod.ts";
+import { isAcpStep } from "./agent/acp/mod.ts";
+import type { AcpStep } from "./agent/acp/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
-import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
+import { chooseBoundary } from "./agent/compaction.ts";
+import type { CompactionOutcome, PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
 import { resolveSkillRef } from "./agent/skill-inject.ts";
-import { landedBy, lastInputTokensOf, type Conversation } from "./conversation-read.ts";
+import { landedBy, lastInputTokensOf } from "./conversation-read.ts";
+import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { OutgoingFile } from "./agent/tools/send.ts";
 import {
@@ -22,53 +27,48 @@ import {
 	diffDeclarations,
 	foldDeclarations,
 	storedToolChanges,
-	type ToolChange,
 } from "./agent/tool-declarations.ts";
+import type { ToolChange } from "./agent/tool-declarations.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
+import { withPromptOrder } from "./turn/prompt-order.ts";
 import { compactionSummaryId } from "./tags.ts";
-import { PendingInputs, type PendingInput, type PendingInputMode } from "./pending-input.ts";
-import { type Bump, runFence } from "./fence.ts";
+import { PendingInputs } from "./pending-input.ts";
+import type { PendingInput, PendingInputMode } from "./pending-input.ts";
+import { runFence } from "./fence.ts";
+import type { Bump } from "./fence.ts";
 import { log } from "./log.ts";
 import {
 	activeExchangeExcluded,
-	type MemoryTurnDeps,
 	memoryBoundEntries,
 	messageText,
-	type RecallContext,
 	recallMemory,
 } from "./memory/mod.ts";
+import type { MemoryTurnDeps, RecallContext } from "./memory/mod.ts";
 import type { PriorTurnContext } from "./reviewer-evidence.ts";
-import { Reviewer } from "./reviewer.ts";
-import {
-	LaneRegistry,
-	type ClaimedTurn,
-	type ConversationEvent,
-	type QueuedTurn,
-} from "./runtime-lanes.ts";
-import {
-	type AttemptOutcome,
-	type AttemptProgress,
-	type AttemptScope,
-	errorRail,
-	fencedRail,
-	journalFaultRail,
-	overflowRail,
-} from "./runtime-rails.ts";
+import type { Reviewer } from "./reviewer.ts";
+import { LaneRegistry } from "./runtime-lanes.ts";
+import type { ClaimedTurn, ConversationEvent, QueuedTurn } from "./runtime-lanes.ts";
+import { errorRail, fencedRail, journalFaultRail, overflowRail } from "./runtime-rails.ts";
+import type { AttemptOutcome, AttemptProgress, AttemptScope } from "./runtime-rails.ts";
 import type { System1Client } from "./system1.ts";
-import { admitTurn, type LiveWire } from "./turn/admission.ts";
-import { type CompactionSeam, runCompactJob } from "./turn/compact-job.ts";
+import { admitTurn } from "./turn/admission.ts";
+import type { LiveWire } from "./turn/admission.ts";
+import { runCompactJob } from "./turn/compact-job.ts";
+import type { CompactionSeam } from "./turn/compact-job.ts";
 import { makePrefixSummarizer } from "./turn/prefix-summary.ts";
 import {
 	persistableToolSet,
 	restoreToolSet,
 	storedModelOutputTools,
 	toToolSet,
-	type SDKToolSet,
 } from "./turn/ai-sdk-tools.ts";
+import type { SDKToolSet } from "./turn/ai-sdk-tools.ts";
 import { sinkDelivery } from "./turn/delivery.ts";
-import { pickEngine, type TurnEngine } from "./turn/engine.ts";
+import { pickEngine } from "./turn/engine.ts";
+import type { TurnEngine } from "./turn/engine.ts";
 import type { ModelStep } from "./turn/ai-sdk-step.ts";
-import { type LandedAttempt, landAttempt, submitTurnReview } from "./turn/finish.ts";
+import { landAttempt, submitTurnReview } from "./turn/finish.ts";
+import type { LandedAttempt } from "./turn/finish.ts";
 import { stepModelRef } from "./turn/model-ref.ts";
 import { compactTriggerTokens } from "./turn/compact-trigger.ts";
 import {
@@ -76,35 +76,28 @@ import {
 	failureFromStream,
 	overflowHoldable,
 	preemptArm,
-	type TurnRecovery,
 } from "./turn/overflow.ts";
+import type { TurnRecovery } from "./turn/overflow.ts";
 import type { RunOwnershipHooks } from "./turn/run-ownership.ts";
 import { openRunRecord } from "./turn/run-record.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { TurnState } from "./turn/state.ts";
-import { openStepRules, type PreemptArm, type StepRules } from "./turn/step-rules.ts";
-import {
-	claimMembers,
-	endLive,
-	type LiveChunks,
-	type LiveSubscriber,
-	liveElapsed,
-	openLive,
-} from "./turn/live-wire.ts";
+import { openStepRules } from "./turn/step-rules.ts";
+import type { PreemptArm, StepRules } from "./turn/step-rules.ts";
+import { claimMembers, endLive, liveElapsed, openLive } from "./turn/live-wire.ts";
+import type { LiveChunks, LiveSubscriber } from "./turn/live-wire.ts";
 import type { StreamOutcome } from "./turn/attempt-recorder.ts";
-import {
-	openToolAuthority,
-	type ToolAuthority,
-	type TurnToolMaker,
-} from "./turn/tool-authority.ts";
-import { buildModelView, type ViewContext } from "./turn/view.ts";
+import { openToolAuthority } from "./turn/tool-authority.ts";
+import type { ToolAuthority, TurnToolMaker } from "./turn/tool-authority.ts";
+import { buildModelView } from "./turn/view.ts";
+import type { ViewContext } from "./turn/view.ts";
 import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
 import { openSources } from "./sources.ts";
 import { checkPublicAdmission, PublicInputError, publicModelEntries } from "./public-input.ts";
 import { appendUnrecordedFailure, replyFromWire } from "./turn/unlanded-progress.ts";
 import type { SourceStore } from "./sources.ts";
-import type { openActionRequests } from "./action-requests.ts";
+import type { ActionRequest, openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
 import { isOperatorChat } from "./targets.ts";
 import { presentActionRequest } from "./app-approvals.ts";
@@ -153,8 +146,8 @@ export interface RuntimeDeps {
 		persistedTools?: { json: string | null; priorJson: string | null },
 	): TurnStep | Promise<TurnStep>;
 	engines: readonly TurnEngine[];
-	captureConversation?(conv: Conversation): Conversation;
-	modelFallbacks?(): readonly string[];
+	captureConversation?: (conv: Conversation) => Conversation;
+	modelFallbacks?: () => readonly string[];
 	memory?: MemoryTurnDeps;
 	compaction?: CompactionSeam;
 	pruneBetweenTurns?: (convId: string) => void;
@@ -192,7 +185,7 @@ interface Attempt extends AttemptScope {
 	sink: TurnSink;
 	activeFloor: number;
 	priorInputTokens: number | null;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 }
 
 interface AttemptSeams {
@@ -233,6 +226,7 @@ export class Runtime {
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
+	private readonly runningActions = new Map<number, { conversationId: string; stop: AbortController; ended: Promise<void> }>();
 	private readonly stopListeners: Array<(convId: string) => boolean> = [];
 	private loopWatchdog: { decide: System1Client["decide"]; every: number } | null = null;
 	private turnCounter = 0;
@@ -269,7 +263,7 @@ export class Runtime {
 		return this.mounted;
 	}
 
-	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "restarting"> {
+	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "stopped" | "restarting"> {
 		if (this.closed) return "restarting";
 		const requests = this.deps.actionRequests;
 		if (requests === undefined) return "gone";
@@ -285,6 +279,23 @@ export class Runtime {
 		}
 		if (request === null) return requests.get(id) === null ? "gone" : "settled";
 		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "approved", actor });
+		const stop = new AbortController();
+		const ended = Promise.withResolvers<void>();
+		this.runningActions.set(id, { conversationId: request.conversationId, stop, ended: ended.promise });
+		try {
+			return await this.runClaimedAction(requests, request, stop.signal);
+		} finally {
+			this.runningActions.delete(id);
+			ended.resolve();
+		}
+	}
+
+	private async runClaimedAction(
+		requests: ReturnType<typeof openActionRequests>,
+		request: ActionRequest,
+		signal: AbortSignal,
+	): Promise<"settled" | "expired" | "done" | "failed" | "uncertain" | "stopped" | "restarting"> {
+		const { id } = request;
 		const expire = (reason: string): "expired" => {
 			if (requests.expire(id, reason)) {
 				log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "expired", reason });
@@ -344,6 +355,7 @@ export class Runtime {
 				} else if (request.tool === "artifact" && "kind" in request.target && request.target.kind === "artifact") {
 					if (tool.approvalSnapshot === undefined) return expire("could not check the target: artifact snapshot is unavailable");
 					const checked = await tool.approvalSnapshot(request.args);
+					if (this.deps.store.epochOf(request.conversationId) !== request.epoch) return expire("the chat changed");
 					if (!sameActionTarget(checked.target, request.target)) return expire("the target changed");
 					approvedSnapshot = checked.snapshot;
 				}
@@ -359,6 +371,7 @@ export class Runtime {
 			log.info("action request left for the next boot — runtime closed", { request: id, conversation: request.conversationId, tool: request.tool });
 			return "restarting";
 		}
+		if (signal.aborted) return expire("you stopped it");
 		let started: boolean;
 		try {
 			started = requests.start(id);
@@ -368,23 +381,25 @@ export class Runtime {
 		if (!started) return "settled";
 		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "running" });
 		let outcome: unknown;
-		let state: "done" | "failed" | "uncertain";
+		let state: "done" | "failed" | "uncertain" | "stopped";
+		const call = { toolCallId: `action-request:${id}`, abortSignal: signal };
 		try {
 			outcome = approvedSnapshot !== undefined
 				? tool.executeApprovedSnapshot === undefined
 					? { error: "the approved tool cannot use its verified snapshot" }
-					: await tool.executeApprovedSnapshot(request.args, approvedSnapshot, { toolCallId: `action-request:${id}` })
+					: await tool.executeApprovedSnapshot(request.args, approvedSnapshot, call)
 				: !isHosted(tool) && tool.executeApproved !== undefined
 					? approvedKey === null
 						? { error: "the request predates approval keys" }
-						: await tool.executeApproved(request.args, { requestId: id, key: approvedKey, conversationId: request.conversationId, epoch: request.epoch }, { toolCallId: `action-request:${id}` })
-					: await tool.execute(request.args, { toolCallId: `action-request:${id}` });
+						: await tool.executeApproved(request.args, { requestId: id, key: approvedKey, conversationId: request.conversationId, epoch: request.epoch }, call)
+					: await tool.execute(request.args, call);
 			const failed = outcome !== null && typeof outcome === "object" && "error" in outcome;
 			state = failed ? "failed" : "done";
 		} catch (err) {
 			outcome = { error: err instanceof Error ? err.message : String(err) };
 			state = "uncertain";
 		}
+		if (signal.aborted) state = "stopped";
 		requests.finish(id, state, outcome);
 		log[state === "uncertain" ? "warn" : "info"]("action request state changed", {
 			request: id,
@@ -395,7 +410,9 @@ export class Runtime {
 		const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
 		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000).toWellFormed();
 		const outcomeError = z.object({ error: z.unknown() }).safeParse(outcome);
-		const notice = state === "uncertain"
+		const notice = state === "stopped"
+			? `You stopped approved action ${id} (${request.tool}) while it ran. Some or all of its work may already be done. It will not run again.\nIt reported: ${rendered}`
+			: state === "uncertain"
 			? `Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`
 			: state === "failed"
 				? `Approved action ${id} (${request.tool}) failed: ${String(outcomeError.success ? outcomeError.data.error : "unknown error")}`
@@ -406,10 +423,30 @@ export class Runtime {
 		return state;
 	}
 
+	async stopActionRequest(id: number): Promise<void> {
+		const running = this.runningActions.get(id);
+		if (running === undefined) return;
+		log.info("action request stop asked", { request: id, conversation: running.conversationId });
+		running.stop.abort();
+		await running.ended;
+	}
+
+	private stopActions(convId: string): boolean {
+		let stopped = false;
+		for (const [id, running] of this.runningActions) {
+			if (running.conversationId !== convId) continue;
+			log.info("action request stop asked", { request: id, conversation: convId });
+			running.stop.abort();
+			stopped = true;
+		}
+		return stopped;
+	}
+
 	private appendActionNotice(conversationId: string, text: string, id: number, tool: string): void {
 		try {
 			if (this.deps.store.get(conversationId) !== null) {
 				this.deps.store.append(conversationId, [noticeMessage(text)]);
+				this.emitConversationHistory(conversationId);
 			}
 		} catch (err) {
 			log.warn("action request notice failed", err, { request: id, conversation: conversationId, tool });
@@ -441,6 +478,7 @@ export class Runtime {
 			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
 		}
 		const seqs = this.deps.store.append(conv.id, [message]);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message, and one was passed
 		return this.admit(conv, message, sink, seqs[0]!);
 	}
 
@@ -532,13 +570,19 @@ export class Runtime {
 		return input.message;
 	}
 
+	private waitingSeqs(convId: string, turns: readonly QueuedTurn[]): Set<number> {
+		const waiting = new Set(this.getMount().runOwnership?.waitingSeqs?.(convId));
+		for (const turn of turns) if (turn.seq !== null) waiting.delete(turn.seq);
+		return waiting.union(this.lanes.pendingSeqs(convId));
+	}
+
 	isAdmitted(conversationId: string, messageId: string, eventSeq?: number): boolean {
 		return this.lanes.isAdmitted(conversationId, messageId, eventSeq);
 	}
 
 	private admit(conv: Conversation, message: Message, sink: TurnSink, seq: number): boolean {
 		if (this.closed) {
-			void this.notifyDone({ seq, message, sink, doneSent: false }, { kind: "fenced" });
+			void this.notifyDone(conv.id, { seq, message, sink, doneSent: false }, { kind: "fenced" });
 			return false;
 		}
 		this.lanes.enqueue(conv.id, { seq, message, sink, doneSent: false, isolated: isHandoverCard(message.parts) || sink.scheduledRunId !== undefined });
@@ -674,15 +718,16 @@ export class Runtime {
 			);
 		}
 		let childrenStopped = false;
+		let actionsStopped = false;
 		if (!this.closed) {
 			this.noteStopped(convId);
 			childrenStopped = this.announceStop(convId);
+			actionsStopped = this.stopActions(convId);
 		}
 		const dropped = this.lanes.dropAll(convId);
-		const stopped = dropped.stopped || childrenStopped;
+		const stopped = dropped.stopped || childrenStopped || actionsStopped;
 		const notSent = dropped.turns
-			.filter((turn) => turn.pending !== undefined)
-			.map((turn) => ({ id: turn.pending!.id, message: turn.message }));
+			.flatMap(({ pending, message }) => (pending === undefined ? [] : [{ id: pending.id, message }]));
 		for (const item of notSent) {
 			log.info("app pending input not sent", {
 				conversation: convId,
@@ -695,14 +740,14 @@ export class Runtime {
 		}
 		const notifies: Promise<void>[] = [];
 		for (const t of dropped.turns) {
-			notifies.push(this.notifyDone(t, { kind: "fenced" }));
+			notifies.push(this.notifyDone(convId, t, { kind: "fenced" }));
 		}
 		for (const c of dropped.compacts) {
 			c.resolve({ kind: "noop", reason: "stopped" });
 		}
 		const reviewsCancelled = this.reviewer ? this.reviewer.cancelReviews(convId) : 0;
 		if (stopped) {
-			log.info(dropped.stopped ? "turn stopped" : "waiting children stopped", {
+			log.info(dropped.stopped ? "turn stopped" : childrenStopped ? "waiting children stopped" : "approved actions stopped", {
 				conversation: convId,
 				epoch,
 				reviewsCancelled,
@@ -724,17 +769,20 @@ export class Runtime {
 		if (pending.length === 0) return;
 		const claimed = this.deps.store.db.transaction(() =>
 			pending.map((turn) => {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- pending was filtered to turns that have it
 				const meta = turn.pending!;
 				const row = this.pendingInputs.take(convId, meta.id);
 				if (row === null) {
 					throw new Error(`pending input ${meta.id} missing from ${convId} during claim`);
 				}
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message, and one was passed
 				const seq = this.deps.store.append(convId, [row.message])[0]!;
-				return { turn, id: meta.id, seq };
+				return { turn, id: meta.id, seq, message: row.message };
 			}),
 		)();
-		for (const { turn, id, seq } of claimed) {
+		for (const { turn, id, seq, message } of claimed) {
 			turn.seq = seq;
+			turn.message = message;
 			delete turn.pending;
 			log.info("app pending input claimed", {
 				conversation: convId,
@@ -803,7 +851,7 @@ export class Runtime {
 				}
 				if (lastTurn.epoch !== target.epoch) return null;
 				const claudeStep = seam.claudePrefixStep?.(target, modelRef) ?? null;
-				const engine = this.deps.engines.find((candidate): candidate is ClaudeEngine =>
+				const engine = this.deps.engines.find((candidate): candidate is ClaudeEngine & Required<Pick<ClaudeEngine, "forkSummarize">> =>
 					candidate.id === "claude-code" &&
 					"forkSummarize" in candidate &&
 					typeof candidate.forkSummarize === "function",
@@ -860,7 +908,7 @@ export class Runtime {
 										: turn.text,
 								),
 							].join("\n\n");
-							return engine.forkSummarize!({
+							return engine.forkSummarize({
 								conversationId: target.id,
 								modelRef,
 								step: claudeStep,
@@ -924,13 +972,13 @@ export class Runtime {
 		return done.kind === "fenced" && this.closed ? { kind: "fenced", shutdown: true } : done;
 	}
 
-	private async notifyDone(turn: QueuedTurn, done: TurnDone): Promise<void> {
+	private async notifyDone(convId: string, turn: QueuedTurn, done: TurnDone): Promise<void> {
 		if (turn.doneSent) return;
 		turn.doneSent = true;
 		try {
 			await turn.sink.onDone(this.withCause(done));
 		} catch (err) {
-			log.warn("sink onDone failed", err);
+			log.warn("sink onDone failed", err, { conversation: convId });
 		} finally {
 			turn.release?.();
 		}
@@ -951,7 +999,7 @@ export class Runtime {
 			this.deps.store.append(convId, [
 				noticeMessage(reason, turn.seq === null ? undefined : withdrawnInputMetadata(turn.seq)),
 			]);
-			return this.notifyDone(turn, { kind: "fenced", withdrawn: true });
+			return this.notifyDone(convId, turn, { kind: "fenced", withdrawn: true });
 		});
 	}
 
@@ -966,7 +1014,7 @@ export class Runtime {
 			() => this.claimForRunningTurn(convId, sink),
 			live,
 			members,
-		) as ClaimedTurn[];
+		);
 	}
 
 	private claimForRunningTurn(convId: string, sink: TurnSink): ClaimedTurn[] {
@@ -1058,7 +1106,7 @@ export class Runtime {
 							const crashed = this.lanes.liveOf(convId);
 							this.keepFailure(convId, turns, done.message);
 							if (crashed !== null) endLive(crashed, done, convId);
-							for (const t of turns) await this.notifyDone(t, done);
+							for (const t of turns) await this.notifyDone(convId, t, done);
 							this.lanes.emitConversation(convId, { type: "turn-end" });
 						}
 						this.lanes.registerController(convId, null);
@@ -1091,11 +1139,11 @@ export class Runtime {
 		if (stranded.length === 0) throw err;
 		log.error("queued input could not be written — left unsent", err, {
 			conversation: convId,
-			pendingIds: stranded.map((turn) => turn.pending!.id),
+			pendingIds: stranded.flatMap((turn) => turn.pending?.id ?? []),
 		});
 		this.lanes.emitConversation(convId, { type: "pending" });
 		const message = `that message was not sent: ${err instanceof Error ? err.message : String(err)}`;
-		for (const turn of stranded) await this.notifyDone(turn, { kind: "error", message });
+		for (const turn of stranded) await this.notifyDone(convId, turn, { kind: "error", message });
 	}
 
 	private keepFailure(convId: string, turns: ClaimedTurn[], failure: string): void {
@@ -1165,10 +1213,12 @@ export class Runtime {
 			{
 				convId,
 				watchdog: this.loopWatchdog,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 				request: messageText(turns[0]!.message),
 			},
 			recovery?.loop,
 		);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 		const sink = turns[0]!.sink;
 		let admittedEpoch: number | undefined;
 		const notifyAll = async (done: TurnDone) => {
@@ -1177,7 +1227,7 @@ export class Runtime {
 				this.keepFailure(convId, turns, final.message);
 			this.turnEndWatchers.set(convId, this.hasConversationWatchers(convId));
 			endLive(live, final, convId);
-			for (const t of turns) await this.notifyDone(t, final);
+			for (const t of turns) await this.notifyDone(convId, t, final);
 			this.lanes.emitConversation(convId, { type: "turn-end" });
 			this.turnEndWatchers.delete(convId);
 		};
@@ -1204,15 +1254,25 @@ export class Runtime {
 					live,
 					getConversation: () => store.get(convId),
 					captureConversation: this.deps.captureConversation,
-					claimQueued: (wire) => this.claimQueuedMembers(convId, sink, wire, turns),
-					pendingSeqs: () => this.lanes.pendingSeqs(convId),
+					claimQueued: (wire) => {
+						if ((recovery?.partial ?? null) === null) {
+							return this.claimQueuedMembers(convId, sink, wire, turns);
+						}
+						void Promise.all(this.dropWithdrawn(convId));
+						return [];
+					},
+					pendingSeqs: () => this.waitingSeqs(convId, turns),
 					ownedInputSeqs: () => new Set(turns.map(queuedSeq)),
 					modelEntries: () => store.modelEntries(convId),
 					now: Date.now,
 				},
 				recovery === undefined
 					? undefined
-					: { conversation: recovery.conversation, startedAt: recovery.startedAt },
+					: {
+							conversation: recovery.conversation,
+							startedAt: recovery.startedAt,
+							shownSeqs: recovery.shownSeqs,
+						},
 			);
 			if (admitted.kind === "admitted" && recovery === undefined) {
 				const { anchorSeq, entries, ownedInputSeqs } = admitted.snapshot;
@@ -1388,12 +1448,14 @@ export class Runtime {
 		const delivery = sinkDelivery(sink, a.checkAuthority);
 		const steerGate = { armed: false };
 		let stepRules: StepRules | null = null;
+		const actionRequests = this.deps.actionRequests;
 		const auth = openToolAuthority({
 			conv,
 			convId,
 			epoch,
 			makeTools: this.getMount().makeTools,
 			delivery,
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 			sourceMessageId: () => turns[turns.length - 1]!.message.id,
 			ownsScheduledRun: (id) => {
 				a.checkAuthority();
@@ -1422,7 +1484,7 @@ export class Runtime {
 			noteSkillWrite: (skill) => a.progress.skillsWritten.add(skill),
 			sources: this.sources,
 			onActionRequested: () => a.state.noteActionRequested(),
-			...(this.deps.actionRequests === undefined
+			...(actionRequests === undefined
 				? {}
 				: {
 						fileActionRequest: async (call: {
@@ -1435,7 +1497,7 @@ export class Runtime {
 							if (channelOf(convId) !== "app" || conv.agentType !== null) {
 								return { refused: "This action needs approval; start an app chat to request it." };
 							}
-							const store = this.deps.actionRequests!;
+							const store = actionRequests;
 							const previous = store.getForCall(convId, call.runId, call.toolCallId);
 							if (previous !== null) return { id: previous.id };
 							if (store.pendingCount(convId) >= 5) {
@@ -1444,7 +1506,7 @@ export class Runtime {
 							if (call.input === null || typeof call.input !== "object" || Array.isArray(call.input)) {
 								return { refused: "this action can't be filed for approval" };
 							}
-							let proto: object | null;
+							let proto: unknown;
 							try {
 								proto = Object.getPrototypeOf(call.input);
 							} catch {
@@ -1653,6 +1715,7 @@ export class Runtime {
 			...(isAcpStep(step) ? { quoteUser: true } : {}),
 			toolsInInput: !isClaudeStep(step) && !isAcpStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
+			rawToolResults: this.deps.store.rawToolResults(convId),
 			onSource: (kind, key, bytes) => {
 				const source = this.sources.lookup(kind, key, bytes);
 				if (source.trust === "untrusted") {
@@ -1689,14 +1752,16 @@ export class Runtime {
 			claudeRec === null
 				? guardedEntries
 				: guardedEntries.filter((e) => e.seq > claudeRec.seenSeq && e.seq !== claudeRec.replySeq);
-		const sentSeqMax =
-			viewEntries.length === 0 ? null : Math.max(...viewEntries.map((e) => e.seq));
+		const firstHeld = Math.min(...snapshot.heldSeqs);
+		const sentSeqs = viewEntries.map((e) => e.seq).filter((seq) => seq < firstHeld);
+		const sentSeqMax = sentSeqs.length === 0 ? null : Math.max(...sentSeqs);
 		const options: ViewOptions = {
 			entries: viewEntries,
 			toolHistory,
 			prior: a.progress.memory.prior,
 			current: a.progress.memory.current,
 			partial: a.recovery?.partial ?? null,
+			partialResumes: true,
 			partialInsertLimit: Number.POSITIVE_INFINITY,
 			summarySeq: this.deps.store.memoryEligibility(convId).summarySeq,
 			ownedSeqs: snapshot.ownedInputSeqs,
@@ -1772,7 +1837,7 @@ export class Runtime {
 			view: view.ctx,
 			claimSteers: () => this.claimForRunningTurn(convId, sink),
 			unrequeueSteers: (steered) => this.lanes.unrequeue(convId, steered),
-			settle: (m, done) => void this.notifyDone(m, done),
+			settle: (m, done) => void this.notifyDone(convId, m, done),
 			steerMarkSeed: snapshot.steerMarkSeed,
 			ownedInputSeqs: [...a.ownedInputSeqs],
 			onOwnedInputs: (seqs) => {
@@ -1878,7 +1943,17 @@ export class Runtime {
 			append: (messages, opts) =>
 				store.db.transaction(() => {
 					a.checkAuthority();
-					const seqs = store.append(convId, messages, opts);
+					const order = {
+						anchorSeq: opts.anchorSeq ?? null,
+						shownSeqs: new Set(entries.map((e) => e.seq)),
+						joinedSeqs: a.ownedInputSeqs,
+						stored: unfoldedRows(store, convId),
+					};
+					const seqs = store.append(
+						convId,
+						messages.map((message) => withPromptOrder(message, order)),
+						opts,
+					);
 					landedReplySeq = seqs[0] ?? null;
 					record.journaled(() => journal?.noteReplyLanded(seams.auth.runId, landedReplySeq));
 					return seqs;
@@ -2039,6 +2114,14 @@ export class Runtime {
 			});
 		}
 	}
+}
+
+function unfoldedRows(
+	store: RuntimeDeps["store"],
+	convId: string,
+): { seq: number; anchorSeq: number | null }[] {
+	const boundary = store.getCompaction(convId)?.boundarySeq ?? 0;
+	return store.historySlim(convId).filter((row) => (row.anchorSeq ?? row.seq) > boundary);
 }
 
 export function userMessage(parts: Message["parts"]): Message {

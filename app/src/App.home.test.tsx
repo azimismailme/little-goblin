@@ -4,9 +4,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AppAttentionItem, AppBot, AppBotPatch, AppConfigView, AppConversationList } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
+import { loadAskAnswer, saveAskAnswer } from "./askAnswer.ts";
 import { textDraft } from "./chat/draft.ts";
+import { boxView } from "./chat/MessageBox.tsx";
 import { loadComposerDraft, saveComposerDraft } from "./composerDraft.ts";
 import { LIST_ENTRY, confirmText, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
+
+const typeInBox = (box: Element, text: string) => {
+	const view = boxView(box);
+	if (view === undefined) throw new Error("no message box");
+	view.dispatch(view.state.tr.insertText(text, 1, view.state.doc.content.size - 1));
+};
 
 type Conv = AppConversationList["conversations"][number];
 
@@ -59,6 +67,8 @@ describe("home screen", () => {
 	let otherBusy: number;
 	let listVersion: number;
 	let listGets: number;
+	let throughSeq: number;
+	let shownMessages: unknown[];
 	let tokenDead: boolean;
 	let listDown = false;
 	let messageGets: string[];
@@ -188,9 +198,10 @@ describe("home screen", () => {
 		if (path.endsWith("/messages")) {
 			messageGets.push(path.split("/").at(-2)!);
 			return Response.json({
-				messages: [],
+				messages: shownMessages,
 				start: 0,
 				olderCursor: null,
+				throughSeq,
 				ratings: [],
 				rateableMessageIds: [],
 				compactions: [],
@@ -222,6 +233,8 @@ describe("home screen", () => {
 		otherBusy = 0;
 		listVersion = 1;
 		listGets = 0;
+		throughSeq = 1000;
+		shownMessages = [];
 		tokenDead = false;
 		listDown = false;
 		messageGets = [];
@@ -648,6 +661,44 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/c/workshop");
 	});
 
+	test("text typed during a send that starts a bot's new conversation goes along with the box and its focus on a phone", async () => {
+		phone = true;
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		await open("/app/c/workshop");
+		const reply = Promise.withResolvers<Response>();
+		botRequestResponse = reply.promise;
+		const box = () => container.querySelector("form.composer .message-box")!;
+		await act(async () => typeInBox(box(), "first"));
+		await act(async () => {
+			container.querySelector("form.composer")!.dispatchEvent(
+				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+			);
+		});
+		await act(async () => {
+			boxView(box())!.focus();
+			typeInBox(box(), "first and more");
+		});
+		conversations = [conv("workshop-2"), conv("workshop")];
+		bots = [workshopBot({ mainConversationId: "app/workshop-2", previousMainConversationIds: ["app/workshop"] })];
+		await act(async () => reply.resolve(Response.json({ submitted: true, conversationId: "app/workshop-2", rolled: true }, { status: 202 })));
+		await act(async () => {});
+		expect(win.location.pathname).toBe("/app/c/workshop-2");
+		expect(box().textContent).toBe(" and more");
+		expect(win.document.activeElement === (box() as unknown)).toBe(true);
+		expect(loadComposerDraft("app/workshop-2")).toEqual(textDraft(" and more"));
+		expect(loadComposerDraft("app/workshop")).toBeNull();
+	});
+
+	test("opening the app clears typed answers of closed questions and keeps the open one's", async () => {
+		attention = [{ ...approval, id: "ask:7", kind: "ask" }];
+		saveAskAnswer(7, "still open");
+		saveAskAnswer(8, "closed elsewhere");
+		await open("/app/");
+		expect(loadAskAnswer(7)).toBe("still open");
+		expect(loadAskAnswer(8)).toBe("");
+	});
+
 	test("a bot row links to the same earlier conversation that its click opens", async () => {
 		conversations = [conv("workshop"), conv("workshop-old")];
 		bots = [workshopBot({ previousMainConversationIds: ["app/workshop-old"] })];
@@ -735,6 +786,29 @@ describe("home screen", () => {
 		conversations = [conv("one")];
 		await reads[0]!.settle(true);
 		await waitFor(() => listGets > before, "the list read after the mark");
+		await publish();
+		expect(reads).toHaveLength(1);
+	});
+
+	test("a reply the open chat has not shown is not marked read until it has", async () => {
+		throughSeq = 3;
+		conversations = [conv("one")];
+		await open("/app/c/one");
+		await publish({ conversations: [conv("one", { newReply: 4 })] });
+		expect(reads).toEqual([]);
+		throughSeq = 4;
+		await setHidden(true);
+		await setHidden(false);
+		await waitFor(() => reads.length > 0, "the mark after the chat caught up");
+		expect(reads.map(({ id, body }) => ({ id, body }))).toEqual([{ id: "one", body: { seq: 4 } }]);
+	});
+
+	test("a chat that ends in a notice is marked read through that notice, without a new reply", async () => {
+		throughSeq = 11;
+		shownMessages = [{ id: "n1", role: "system", parts: [{ type: "text", text: "Reminder: Hydrate" }] }];
+		conversations = [conv("one")];
+		await open("/app/c/one");
+		expect(reads.map(({ id, body }) => ({ id, body }))).toEqual([{ id: "one", body: { seq: 11 } }]);
 		await publish();
 		expect(reads).toHaveLength(1);
 	});

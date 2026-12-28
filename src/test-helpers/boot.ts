@@ -4,7 +4,8 @@
 
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Config } from "../config-schema.ts";
+import type { z } from "zod";
+import type { Config, configSchema } from "../config-schema.ts";
 import { sleep } from "../timing.ts";
 
 const REPO = join(dirname(import.meta.dir), "..");
@@ -27,6 +28,7 @@ export interface FakeTelegramOpts {
 	/** Once getMe passes: "hold" the long poll open, "unauthorized" to kill
 	 *  polling (grammy rethrows 401/409), or "ok" for an empty batch. */
 	getUpdates: "hold" | "unauthorized" | "ok";
+	updates?: Record<string, unknown>[];
 }
 
 export function fakeTelegram(opts: FakeTelegramOpts): FakeTelegram {
@@ -35,6 +37,7 @@ export function fakeTelegram(opts: FakeTelegramOpts): FakeTelegram {
 	const getMeGate = Promise.withResolvers<void>();
 	const heldGate = Promise.withResolvers<void>();
 	let getMeCalls = 0;
+	const updates = [...(opts.updates ?? [])];
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -71,6 +74,9 @@ export function fakeTelegram(opts: FakeTelegramOpts): FakeTelegram {
 						{ ok: false, error_code: 401, description: "Unauthorized" },
 						{ status: 401 },
 					);
+				}
+				if (updates.length > 0) {
+					return Response.json({ ok: true, result: updates.splice(0) });
 				}
 				if (opts.getUpdates === "hold") {
 					await heldGate.promise; // hold the long poll open until stopped
@@ -109,34 +115,48 @@ export interface BootChild {
 	lines(): string[];
 	waitLog(fragment: string, timeoutMs?: number): Promise<string>;
 	http(path: string, init?: RequestInit): Promise<Response>;
+	exited: Promise<number>;
 	stop(): Promise<number>;
 }
 
-export function bootChild(opts: {
+interface BootOptions {
 	baseDir: string;
 	telegram: { enabled: boolean; apiRoot?: string };
 	withTelegramAuth?: boolean;
 	system1?: Config["system1"];
+	config?: Pick<z.input<typeof configSchema>, "allowedUsers" | "appToken" | "desktops" | "guest" | "ruleOfTwo" | "search">;
+	auth?: Record<string, string>;
+	modelUrl?: string;
+	env?: Record<string, string>;
+	home?: string;
 	/** Runs inside the isolated home before the child spawns — seed
 	 *  durable state (programs, outbox) through the real stores. */
 	seed?: (home: string) => void;
-}): BootChild {
-	const home = mkdtempSync(join(opts.baseDir, "home-"));
-	const blocked = join(home, "blocked-fetch.log");
+}
+
+function writeHome(home: string, opts: BootOptions): void {
 	const httpPort = 0;
 	const tg = opts.telegram.apiRoot !== undefined ? `,apiRoot:"${opts.telegram.apiRoot}"` : "";
 	const system1 = opts.system1 === undefined ? "" : `,system1:${JSON.stringify(opts.system1)}`;
+	const extra = Object.entries(opts.config ?? {}).map(([key, value]) => `,${key}:${JSON.stringify(value)}`).join("");
 	writeFileSync(
 		join(home, "goblin.json5"),
-		`{providers:{fixture:{kind:"openai-compatible",baseUrl:"http://127.0.0.1:1/v1",auth:"fixture"}},model:"fixture/test",operators:${opts.telegram.enabled ? "[42]" : "[]"},telegram:{enabled:${opts.telegram.enabled}${tg}},http:{port:${httpPort}},logLevel:"debug"${system1}}\n`,
+		`{providers:{fixture:{kind:"openai-compatible",baseUrl:"${opts.modelUrl ?? "http://127.0.0.1:1/v1"}",auth:"fixture"}},model:"fixture/test",operators:${opts.telegram.enabled ? "[42]" : "[]"},telegram:{enabled:${opts.telegram.enabled}${tg}},http:{port:${httpPort}},logLevel:"debug"${system1}${extra}}\n`,
 	);
 	const authRecords = [`{"name":"fixture","value":"synthetic-fixture-key"}`];
+	for (const [name, value] of Object.entries(opts.auth ?? {})) authRecords.push(JSON.stringify({ name, value }));
 	if (opts.withTelegramAuth !== false && opts.telegram.enabled) {
 		authRecords.unshift(`{"name":"telegram","value":"0000:synthetic-fixture-token"}`);
 	}
 	writeFileSync(join(home, "auth.jsonl"), `${authRecords.join("\n")}\n`, { mode: 0o600 });
 	chmodSync(join(home, "auth.jsonl"), 0o600);
 	opts.seed?.(home);
+}
+
+export function bootChild(opts: BootOptions): BootChild {
+	const home = opts.home ?? mkdtempSync(join(opts.baseDir, "home-"));
+	const blocked = join(home, "blocked-fetch.log");
+	if (opts.home === undefined) writeHome(home, opts);
 
 	mkdirSync(dirname(blocked), { recursive: true });
 	appendFileSync(blocked, "");
@@ -144,6 +164,7 @@ export function bootChild(opts: {
 		cwd: REPO,
 		env: {
 			...process.env,
+			...opts.env,
 			HOME: home,
 			GOBLIN_HOME: home,
 			GOBLIN_BOOTPROBE_BLOCKED: blocked,
@@ -180,6 +201,7 @@ export function bootChild(opts: {
 		home,
 		port: () => port.current,
 		lines: () => [...lines, ...stderrLines],
+		exited: child.exited,
 		async waitLog(fragment, timeoutMs = 15000) {
 			const deadline = Date.now() + timeoutMs;
 			// stdout flushes through the pipe reader — poll until the line lands.

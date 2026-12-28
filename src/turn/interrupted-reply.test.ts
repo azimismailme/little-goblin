@@ -13,6 +13,7 @@ import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { openTurnJournal } from "../turn-journal.ts";
 import {
 	appendInterruptedProgress,
+	appendUnrecordedFailure,
 	appendUnstartedInterruption,
 	ringCutChats,
 	unlandedProgressEvent,
@@ -335,6 +336,68 @@ describe("a scheduled run in a chat, cut by a restart", () => {
 			expect(journal.pendingRings()).toHaveLength(withMessage ? 1 : 0);
 			store.close();
 		}
+	});
+
+	test.each(["a reply", "a reply that took a later message in"] as const)(
+		"gets its record and ring when %s landed after it",
+		(answer) => {
+			const dbPath = tmpDb("goblin-cut-");
+			const first = firstProcess(dbPath);
+			const conv = chat(first.store);
+			running(first, conv.id, "run-1");
+			const asked = first.store.lastSeq(conv.id)!;
+			fires(first.store, conv.id);
+			const fired = first.store.lastSeq(conv.id)!;
+			let anchorSeq = asked;
+			if (answer !== "a reply") {
+				first.store.append(conv.id, [{ id: "u-steer", role: "user", parts: [{ type: "text", text: "also this" }] }]);
+				anchorSeq = first.store.lastSeq(conv.id)!;
+				first.journal.checkpoint("run-1", { ownedInputSeqs: [asked, anchorSeq] });
+			}
+			const [reply] = first.store.append(
+				conv.id,
+				[{ id: "a-1", role: "assistant", parts: [{ type: "text", text: "done" }] }],
+				{ anchorSeq },
+			);
+			first.journal.noteReplyLanded("run-1", reply ?? null);
+			first.journal.finishRun("run-1", "completed", "delivered");
+			first.store.close();
+
+			const { store, journal } = boot(dbPath);
+			expect(store.historyDetail(conv.id).filter((e) => e.message.role === "system").map((e) => e.anchorSeq)).toEqual([fired]);
+			expect(journal.pendingRings().map((r) => r.conversationId)).toEqual([conv.id]);
+			store.close();
+			const again = boot(dbPath);
+			expect(records(again.store, conv.id)).toHaveLength(1);
+			again.store.close();
+		},
+	);
+
+	test("gets no second record when its turn had already failed before it began", () => {
+		const dbPath = tmpDb("goblin-cut-");
+		const first = firstProcess(dbPath);
+		const conv = chat(first.store);
+		fires(first.store, conv.id);
+		appendUnrecordedFailure(first.store, conv.id, first.store.lastSeq(conv.id)!, "no model");
+		first.store.close();
+		const { store, journal } = boot(dbPath);
+		expect(records(store, conv.id)).toHaveLength(1);
+		expect(journal.pendingRings()).toEqual([]);
+		store.close();
+	});
+
+	test("copied into a branch gets no record there", () => {
+		const dbPath = tmpDb("goblin-cut-");
+		const first = firstProcess(dbPath);
+		const conv = chat(first.store);
+		running(first, conv.id, "run-1", { origin: "program", text: SCHEDULE_FIRE });
+		first.journal.finishRun("run-1", "completed", "delivered");
+		Bun.sleepSync(5);
+		const branch = first.store.forkToApp(conv.id, "branch", "/w", null);
+		first.store.close();
+		const { store } = boot(dbPath);
+		expect(records(store, branch.id)).toEqual([]);
+		store.close();
 	});
 
 	test("in a chat of its own stays with its alert when it had not started", () => {

@@ -2482,6 +2482,119 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("settled after reconnect");
   });
 
+  describe("an event stream that goes silent", () => {
+    const encoder = new TextEncoder();
+    const until = async (done: () => boolean) => {
+      for (let i = 0; i < 200 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+    const mountSilent = async (options: { live?: boolean; beat?: boolean; mute?: boolean } = {}) => {
+      const server = {
+        stored: [userMsg("u1", "hello")] as UIMessage[],
+        live: options.live === true,
+        connections: 0,
+        histories: 0,
+        streams: 0,
+        streamsAborted: 0,
+        reply: "",
+        shown: [] as number[],
+      };
+      const beats: ReturnType<typeof setInterval>[] = [];
+      const sse = { headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } };
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          const hang = (start: (c: ReadableStreamDefaultController<Uint8Array>) => void) =>
+            new Response(new ReadableStream<Uint8Array>({
+              start(c) {
+                start(c);
+                init?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+              },
+            }), sse);
+          if (url.endsWith("/messages")) {
+            server.histories++;
+            return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [], throughSeq: server.stored.length });
+          }
+          if (url.endsWith("/events")) {
+            server.connections++;
+            return hang((c) => {
+              if (options.mute === true && server.connections === 1) return;
+              c.enqueue(encoder.encode(`data: ${JSON.stringify(server.live ? { type: "state", live: true, elapsedMs: 0 } : { type: "state", live: false })}\n\n`));
+              if (options.beat === true)
+                beats.push(setInterval(() => c.enqueue(encoder.encode(": keepalive\n\n")), 20));
+            });
+          }
+          if (url.endsWith("/stream")) {
+            if (!server.live) return new Response(null, { status: 204 });
+            server.streams++;
+            init?.signal?.addEventListener("abort", () => server.streamsAborted++);
+            return hang((c) => {
+              for (const chunk of [
+                { type: "start", messageId: "a1" },
+                { type: "text-start", id: "t1" },
+                { type: "text-delta", id: "t1", delta: server.reply },
+              ]) c.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+            });
+          }
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      server.reply = "first half";
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView
+            token={null}
+            conversationId="app/chat-01"
+            title={null}
+            seed={null}
+            onSeeded={() => {}}
+            onHistoryShown={(_id, seq) => server.shown.push(seq)}
+            eventSilence={{ firstEventMs: 120, byteMs: 120 }}
+          />,
+        ),
+      );
+      return { server, stopBeats: () => beats.forEach(clearInterval) };
+    };
+    const count = (text: string) => (dom.container.textContent ?? "").split(text).length - 1;
+
+    test("reconnects and shows a missed reply once", async () => {
+      const { server } = await mountSilent();
+      await until(() => server.connections === 1);
+      expect(server.shown.at(-1)).toBe(1);
+      server.stored = [...server.stored, assistantMsg("a1", "the missed reply")];
+      await until(() => server.connections > 1 && count("the missed reply") === 1);
+      expect(server.shown.at(-1)).toBe(2);
+      expect(count("hello")).toBe(1);
+    });
+
+    test("a connection that never says anything is dropped too", async () => {
+      const { server } = await mountSilent({ mute: true });
+      server.stored = [...server.stored, assistantMsg("a1", "the missed reply")];
+      await until(() => server.connections > 1 && count("the missed reply") === 1);
+    });
+
+    test("keepalive bytes keep the connection", async () => {
+      const { server, stopBeats } = await mountSilent({ beat: true });
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 500)));
+      stopBeats();
+      expect(server.connections).toBe(1);
+    });
+
+    test("a reply in progress is read again without a second copy", async () => {
+      const { server } = await mountSilent({ live: true });
+      await until(() => count("first half") === 1);
+      server.reply = "first half, second half";
+      await until(() => count("first half, second half") === 1);
+      expect(server.streams).toBeGreaterThan(1);
+      expect(server.streamsAborted).toBeGreaterThan(0);
+      expect(count("first half")).toBe(1);
+    });
+  });
+
   describe("a dropped connection during a reply", () => {
     const encoder = new TextEncoder();
     const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
@@ -4209,6 +4322,143 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(deletes).toEqual([]);
+  });
+
+  const editFixture = () => {
+    const row = {
+      id: "p1",
+      mode: "steer",
+      message: userMsg("m1", "edit me"),
+      createdAt: "2026-01-01T00:00:00.000Z",
+      status: "notSent",
+    };
+    const server = {
+      rows: [row],
+      stored: [] as UIMessage[],
+      online: true,
+      remove: async (): Promise<Response> => {
+        if (server.rows.length === 0) return jsonResponse({ error: "already taken" }, 409);
+        server.rows = [];
+        return jsonResponse({ message: row.message });
+      },
+    };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!server.online) throw new TypeError("network");
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) =>
+                controller.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')),
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: server.rows });
+        if (url.includes("/pending/") && init?.method === "DELETE") return server.remove();
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const editButton = () => dom.container.querySelector<HTMLButtonElement>(".pending-input-edit");
+    const tapEdit = async () => {
+      await waitFor(() => editButton() !== null);
+      await act(async () => editButton()!.click());
+    };
+    const reload = async () => {
+      await act(async () => dom.root?.unmount());
+      await mountChat();
+    };
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+    return { server, row, editButton, tapEdit, reload, settle };
+  };
+
+  test("an edit whose answer is lost still puts the text in the box, once", async () => {
+    const { server, tapEdit, reload, settle } = editFixture();
+    server.remove = async () => {
+      server.rows = [];
+      throw new TypeError("network");
+    };
+    await mountChat();
+    await tapEdit();
+    await waitFor(() => boxText() === "edit me");
+    await settle();
+    await reload();
+    await settle();
+    expect(boxText()).toBe("edit me");
+  });
+
+  test("an edit still waiting for its answer survives a reload", async () => {
+    const { server, tapEdit, reload } = editFixture();
+    const answer = deferredResponse();
+    server.remove = () => answer.promise;
+    await mountChat();
+    await tapEdit();
+    server.rows = [];
+    await reload();
+    await waitFor(() => boxText() === "edit me");
+  });
+
+  test("an edit lost with the connection comes back when the app can read again", async () => {
+    const { server, tapEdit, reload } = editFixture();
+    server.remove = async () => {
+      server.rows = [];
+      server.online = false;
+      throw new TypeError("network");
+    };
+    await mountChat();
+    await tapEdit();
+    expect(boxText()).toBe("");
+    server.online = true;
+    await reload();
+    await waitFor(() => boxText() === "edit me");
+  });
+
+  test("an edit that never reached goblin leaves the message waiting only", async () => {
+    const { server, editButton, tapEdit, reload, settle } = editFixture();
+    const remove = server.remove;
+    server.remove = async () => { throw new TypeError("network"); };
+    await mountChat();
+    await tapEdit();
+    await settle();
+    expect(editButton()).not.toBeNull();
+    expect(boxText()).toBe("");
+    await reload();
+    await settle();
+    expect(boxText()).toBe("");
+    server.remove = remove;
+    await tapEdit();
+    await waitFor(() => boxText() === "edit me");
+  });
+
+  test("a message a turn already took does not also land in the box", async () => {
+    const { server, row, editButton, tapEdit, reload, settle } = editFixture();
+    await mountChat();
+    await waitFor(() => editButton() !== null);
+    server.rows = [];
+    server.stored = [row.message];
+    await tapEdit();
+    await waitFor(() => editButton() === null);
+    await reload();
+    await settle();
+    expect(boxText()).toBe("");
+  });
+
+  test("a message removed after a failed edit does not come back", async () => {
+    const { server, tapEdit, reload, settle } = editFixture();
+    const remove = server.remove;
+    server.remove = async () => { throw new TypeError("network"); };
+    await mountChat();
+    await tapEdit();
+    server.remove = remove;
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".pending-input-remove")!.click());
+    await waitFor(() => server.rows.length === 0);
+    await reload();
+    await settle();
+    expect(boxText()).toBe("");
   });
 
   test("a row removed with × while stop answers does not come back", async () => {

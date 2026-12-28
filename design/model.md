@@ -377,13 +377,26 @@
     even when it closes cleanly. The Responses parser (codex) ends such a
     stream with the finish reason `interrupted` and no error, so half an
     answer was saved as a whole one. The turn and codex's collected
-    generate calls now fail it. An openai-compatible stream that closes
+    generate calls now fail it. So does the claude-code engine, for turns
+    and compaction calls: a query that ends without a `result` event has
+    not finished. An openai-compatible stream that closes
     without a finish reason already failed; it is now retried too.
     **A silent connection is a dropped connection** (2026-12-24). Bun
     ends a request that sends nothing for about six minutes with a
     `TimeoutError`, before the first byte or mid-answer. It is transient.
     A caller's own time limit never reaches the retry: the transport
     retry checks the caller's signal first.
+    **A silent model ends the turn** (operator, 2026-12-27). Keep-alive
+    lines hold a connection open, so Bun's limit never ends it, and the
+    Claude CLI had no Goblin limit. After ten minutes without one event the turn fails
+    with a plain message, on every engine. It keeps the words so far, does
+    not ask again and drops a half-received tool call. Ten minutes is
+    longer than Bun's six, so a dead connection still gets its retry; the
+    tries of one step share the ten minutes. Any event from the provider
+    starts the time again, also one that carries no text (`includeRawChunks`,
+    which does not change the request). An SSE comment is not an event.
+    Time in tools does not count. `src/agent/model-silence.ts` holds the
+    number. Rejected: retrying (it could double the wait and the cost).
   - **Before first byte** — `doStream`/`doGenerate` rejects (raw
     `TypeError`, `ECONNREFUSED`). `resolveModel` wraps every model in
     a transport-retry middleware: the SDK ladder's twin (same envelope
@@ -551,8 +564,8 @@ decisions and their why:
   auth failures fail loud with distinct text, no auto-retry (the
   subscription window resets on its own; switching the conversation to
   an API model is the operator's move). Overflow rides the existing
-  recovery (compaction + fresh turn) minus partial-resume — the partial
-  continuation seam is an API-lane SDK feature. Compaction summarizes
+  recovery (compaction + fresh turn): the work already done goes in as
+  history, and a message sent meanwhile follows it (#1324). Compaction summarizes
   through the same engine (text-only, tools off) AND compacts the
   native session alongside the fold (#418): after a landed goblin
   compaction, a `/compact` query resumes the recorded session at its

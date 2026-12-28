@@ -317,4 +317,38 @@ describe("acp connection", () => {
 			await run.catch(() => {});
 		}
 	});
+
+	test("a Devin that goes silent mid-prompt fails, keeps its text and is killed", async () => {
+		const fake = await fakeAcp({ steps: [{ type: "text", text: "half an answer" }, { type: "hold" }] });
+		const { input } = rig({ silenceMs: 200 });
+		const outcome = await createAcpEngine({ connect: fake.connect }).run(input);
+		if (outcome.kind !== "failed") throw new Error(`expected failed, got ${outcome.kind}`);
+		expect(outcome.errorText).toStartWith("The model sent nothing for");
+		expect(JSON.stringify(outcome.partial)).toContain("half an answer");
+		const pid = fake.wire().find((entry) => entry.type === "started")?.pid;
+		if (typeof pid !== "number") throw new Error("fake Devin did not report its pid");
+		expect(() => process.kill(pid, 0)).toThrow();
+	});
+
+	test("a slow lent tool does not count as silence", async () => {
+		const tools: Tools = {
+			slow: defineTool({
+				description: "slow",
+				input: z.object({}),
+				execute: async () => {
+					await Bun.sleep(700);
+					return "done";
+				},
+			}),
+		};
+		const fake = await fakeAcp({
+			steps: [
+				{ type: "tool", name: "slow", arguments: {} },
+				{ type: "text", text: "finished" },
+			],
+		});
+		const { input } = rig({ tools, silenceMs: 250 });
+		const outcome = await createAcpEngine({ connect: fake.connect }).run(input);
+		expect(outcome.kind).toBe("ok");
+	});
 });
