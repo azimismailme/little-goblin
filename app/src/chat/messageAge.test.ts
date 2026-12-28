@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { UIMessage } from "ai";
-import { Age, ageLabel, messageCreatedAt } from "./messageAge.tsx";
+import { Age, ageLabel, messageCreatedAt, timeMarks } from "./messageAge.tsx";
 import { MetaLine, turnMeta } from "./MetaLine.tsx";
 import type { TurnMetadata } from "../../../src/http/app-wire.ts";
 import { createElement } from "react";
@@ -128,5 +128,28 @@ describe("turnMeta", () => {
 		} as UIMessage);
 		expect(legacy).not.toBeNull();
 		expect(legacy?.createdAt).toBeUndefined();
+	});
+});
+
+describe("timeMarks", () => {
+	const stamped = (id: string, at: Date | null): UIMessage => ({
+		id,
+		role: "user",
+		parts: [],
+		...(at === null ? {} : { metadata: { createdAt: at.toISOString() } }),
+	});
+
+	test("marks the first message, a long gap and a new day, and skips unstamped ones", () => {
+		const marks = timeMarks([
+			stamped("first", new Date(2026, 10, 15, 23, 50)),
+			stamped("next-day", new Date(2026, 10, 16, 0, 1)),
+			stamped("close", new Date(2026, 10, 16, 0, 20)),
+			stamped("unstamped", null),
+			stamped("later", new Date(2026, 10, 16, 0, 50)),
+		], NOW);
+		expect([...marks.keys()]).toEqual(["first", "next-day", "later"]);
+		expect(marks.get("later")).toBe("00:50");
+		expect(marks.get("first")).toContain("23:50");
+		expect(marks.get("first")).not.toBe("23:50");
 	});
 });

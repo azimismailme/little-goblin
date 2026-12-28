@@ -6880,7 +6880,8 @@ select.ui-input option {
 /* ---------- live chat state (t3code mechanisms, goblin styling) ----------
    Blocks arriving in a streaming message fade in once; history never
    animates because the class only exists while the message streams. */
-.msg.assistant.streaming > * {
+.msg.assistant.streaming > *,
+.msg.assistant.streaming > .md-prose > * {
 	animation: stream-in 600ms ease-out both;
 }
 @keyframes stream-in {
@@ -10907,4 +10908,109 @@ button.goblin-panel-row:hover {
 .goblin-column,
 .goblin-column .goblin-panel {
 	background: color-mix(in oklab, var(--app-fg) 2%, var(--app-bg));
+}
+.md-prose:empty {
+	display: none;
+}
+.msg-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 0.75rem;
+}
+.msg-foot .answer-cut {
+	flex-basis: 100%;
+}
+.time-mark {
+	display: none;
+}
+@media (min-width: 721px) {
+	.time-mark {
+		display: block;
+		margin: 0.5rem 0 0.9rem;
+		text-align: center;
+		font-size: 12px;
+		color: var(--app-fg-subtle);
+	}
+	.msg.user {
+		background: var(--app-bubble-user);
+		border-radius: 18px;
+		padding: 0.55rem 1rem;
+	}
+	.msg.assistant > .md-prose {
+		width: fit-content;
+		max-width: 94%;
+		margin-bottom: 0.4rem;
+		padding: 0.75rem 1rem;
+		border-radius: 18px;
+		background: var(--app-surface);
+	}
+	.msg.assistant > .md-prose > :first-child {
+		margin-top: 0;
+	}
+	.msg.assistant > .md-prose > :last-child {
+		margin-bottom: 0;
+	}
+	.msg-foot .msg-actions,
+	.msg-foot .msg-meta {
+		margin-top: 0.15rem;
+	}
+	.composer {
+		display: flex;
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 0.25rem 0.4rem;
+		border-radius: 28px;
+		padding: 0.5rem 0.6rem;
+	}
+	.composer > * {
+		order: -1;
+		flex-basis: 100%;
+	}
+	.composer > .message-box-host {
+		order: 1;
+		flex: 1 1 12rem;
+		min-width: 0;
+		align-self: center;
+	}
+	.composer[data-tall] > .message-box-host {
+		order: -1;
+		flex-basis: 100%;
+	}
+	.composer .message-box {
+		min-height: 2rem;
+		padding: 0.3rem 0.4rem;
+	}
+	.composer .box-placeholder {
+		top: 0.3rem;
+		left: 0.4rem;
+	}
+	.composer > .composer-bar {
+		display: contents;
+	}
+	.composer-bar > * {
+		order: 2;
+	}
+	.composer-bar > .composer-add {
+		order: 0;
+	}
+	.composer-bar > .composer-mic {
+		order: 3;
+		margin-left: auto;
+	}
+	.composer-bar > .composer-send {
+		order: 4;
+		margin-left: 0;
+	}
+}
+@media (min-width: 721px) and (hover: hover) {
+	.msg-foot .msg-meta {
+		opacity: 0;
+		transition: opacity 100ms;
+	}
+	.msg.assistant:hover .msg-foot .msg-meta,
+	.msg.assistant:focus-within .msg-foot .msg-meta {
+		opacity: 1;
+	}
 }

@@ -792,6 +792,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		});
 	};
 	const notesButton = () => container.querySelector<HTMLButtonElement>(".composer-bar .notes-trigger");
+	const openNotesPanel = async () => notesButton() === null ? chooseFromAddMenu("Notes") : click(notesButton());
 	const inDocument = (selector: string) => win.document.querySelector(selector) as unknown as HTMLElement | null;
 	const searchNotes = async (text: string) => {
 		const input = win.document.querySelector('input[aria-label="Search notes"]') as unknown as HTMLInputElement;
@@ -821,12 +822,16 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(notesButton()?.getAttribute("title")).toBe("Pinned notes\n• Budget\n• Trip plan");
 	});
 
-	test("with nothing pinned the notes button invites a pin", async () => {
+	test("with nothing pinned the notes open from the add menu", async () => {
 		await mount(null, { notes: chatNotes });
+		await settle();
+		expect(notesButton()).toBeNull();
+		await openNotesPanel();
 		await settle();
 		expect(notesButton()?.getAttribute("aria-label")).toBe("Notes");
 		expect(notesButton()?.getAttribute("title")).toBe("Pin a note");
 		expect(notesButton()?.querySelector(".notes-count")).toBeNull();
+		expect(win.document.querySelector('input[aria-label="Search notes"]')).not.toBeNull();
 	});
 
 	test("the notes panel pins and unpins without touching the draft", async () => {
@@ -834,7 +839,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await mount(null, { notes: chatNotes });
 		await settle();
 		await type("hello");
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		const labels = [...win.document.querySelectorAll(".notes-group")].map((label) => label.textContent);
 		expect(labels).toEqual(["Pinned", "Recent notes"]);
@@ -853,7 +858,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 	test("keys that only finish an input method word leave the notes search alone", async () => {
 		await mount(null, { notes: chatNotes });
 		await settle();
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		await searchNotes("recip");
 		for (const key of ["Enter", "Escape"]) {
@@ -871,7 +876,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await mount(null, { notes: chatNotes });
 		await settle();
 		await type("hello");
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		await searchNotes("recip");
 		await keyOnSearch("Enter");
@@ -890,7 +895,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		] };
 		await mount(null, { notes: chatNotes });
 		await settle();
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		const meta = inDocument('[data-value="n1"] .notes-row-meta');
 		expect(meta?.textContent).toBe("Global · edited by Scout");
@@ -902,7 +907,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		pinChanges = { n1: [{ rev: 2, actor: null, what: "Edited the body", reason: null }] };
 		await mount(null, { notes: chatNotes });
 		await settle();
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		expect(inDocument('[data-value="n1"] .notes-row-meta')?.textContent).toBe("Global · edited by you");
 	});
@@ -911,7 +916,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		pinned = ["n1"];
 		await mount(null, { notes: chatNotes });
 		await settle();
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		await keyOnSearch("Enter");
 		expect(pinCalls).toEqual([]);
@@ -923,7 +928,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		const opened: string[] = [];
 		await mount(null, { notes: chatNotes, onOpenNote: (id) => opened.push(id) });
 		await settle();
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		await click(inDocument('button[aria-label="Open Budget"]'));
 		expect(opened).toEqual(["n1"]);
@@ -963,7 +968,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => root?.render(<Staged />));
 		await settle();
 		expect(candidateUrls).toEqual([]);
-		await click(notesButton());
+		await openNotesPanel();
 		await settle();
 		expect(candidateUrls[0]).toContain("/api/app/note-pin-candidates?q=");
 		await click(inDocument('button[aria-label="Pin Budget"]'));
@@ -1000,14 +1005,17 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(container.querySelector('[role="alert"]')?.textContent).toBe(`Microphone denied \u2014 ${expected}`);
 	});
 
-	test("desktop keeps separate add buttons and has no attach-a-note mode", async () => {
+	test("desktop groups its add actions in the same menu and has no attach-a-note mode", async () => {
 		await mount();
 		const bar = container.querySelector(".composer-bar");
-		expect(bar?.querySelector('button[aria-label="Attach"]')).not.toBeNull();
+		expect(bar?.querySelector('button[aria-label="Attach"]')).toBeNull();
 		expect(bar?.querySelector('button[aria-label="Attach a note"]')).toBeNull();
 		expect(bar?.querySelector(".notes-trigger")).toBeNull();
-		expect(bar?.querySelector('button[aria-label="Invoke a skill"]')).not.toBeNull();
-		expect(bar?.querySelector('button[aria-label="Add"]')).toBeNull();
+		expect(bar?.querySelector('button[aria-label="Invoke a skill"]')).toBeNull();
+		await click(bar?.querySelector('button[aria-label="Add"]') ?? null);
+		expect(
+			[...win.document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent?.trim()),
+		).toEqual(["Attach a file", "Invoke a skill"]);
 	});
 
 	test("one action switches between stop and send as the draft changes", async () => {

@@ -3802,8 +3802,13 @@ describe("app notes and chat navigation", () => {
 	};
 
 	const notesTrigger = () => container.querySelector<HTMLButtonElement>("form.composer .notes-trigger");
+	const openNotes = async () => {
+		if (notesTrigger() !== null) return click(notesTrigger());
+		await click(container.querySelector('form.composer button[aria-label="Add"]'));
+		await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.startsWith("Notes")) ?? null);
+	};
 	const pinStaged = async (title: string) => {
-		await click(notesTrigger());
+		await openNotes();
 		await settleSlow();
 		await click(document.querySelector(`button[aria-label="Pin ${title}"]`));
 		await click(document.querySelector('button[aria-label="Close Notes"]'));
@@ -3836,11 +3841,11 @@ describe("app notes and chat navigation", () => {
 					if (result !== "failure") rollingReply = { conversationId: "app/roll-first", rolled: true };
 				} else if (result === "failure") failCreate = true;
 				await mount();
-				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				expect(notesTrigger()).toBeNull();
 				await changePinsInOtherTab(scope, [shopping, plans]);
 				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
 				await changePinsInOtherTab(scope, []);
-				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				expect(notesTrigger()).toBeNull();
 				await changePinsInOtherTab(scope, [plans]);
 				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
 
@@ -3887,7 +3892,7 @@ describe("app notes and chat navigation", () => {
 			createRefusedNotes = ["n-shopping"];
 			await act(async () => container.querySelector("form.composer")!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event));
 			await settle();
-			await click(notesTrigger());
+			await openNotes();
 			await settleSlow();
 			const pin = document.querySelector<HTMLButtonElement>('button[aria-label="Pin Later"]')!;
 			expect(pin.disabled).toBe(true);
@@ -3917,7 +3922,7 @@ describe("app notes and chat navigation", () => {
 			if (rolling) rollingHold = gate.promise;
 			else createHold = gate.promise;
 			await sendComposer("send these pins");
-			await click(notesTrigger());
+			await openNotes();
 			await settleSlow();
 			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Unpin Shopping"]')?.disabled).toBe(true);
 			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(true);
@@ -3945,7 +3950,7 @@ describe("app notes and chat navigation", () => {
 			await settle();
 			expect(composerText()).toBe("retry later");
 			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-shopping"]);
-			await click(notesTrigger());
+			await openNotes();
 			await settleSlow();
 			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(false);
 			await click(document.querySelector('button[aria-label="Pin Plans"]'));
@@ -4006,7 +4011,9 @@ describe("app notes and chat navigation", () => {
 		notes = [noteRow("Shopping")];
 		await mount();
 		expect(container.querySelector('button[aria-label="Attach a note"]')).toBeNull();
-		expect(notesTrigger()).not.toBeNull();
+		expect(notesTrigger()).toBeNull();
+		await openNotes();
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
 	});
 
 	test("a new chat stages a pinned note and creates the chat with it", async () => {
@@ -6592,10 +6599,11 @@ describe("chat width selector", () => {
 		await mount();
 		const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 		expect(container.querySelector('main > header button[aria-label^="Notes"]')).toBeNull();
+		await act(async () => container.querySelector<HTMLButtonElement>('form.composer button[aria-label="Add"]')?.click());
+		await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Notes")?.click());
+		await settle();
 		const trigger = container.querySelector<HTMLButtonElement>("form.composer .notes-trigger");
 		expect(trigger?.getAttribute("aria-label")).toBe("Notes");
-		await act(async () => trigger?.click());
-		await settle();
 		await act(async () => button("Pin Reading list")?.click());
 		await settle();
 		expect(trigger?.getAttribute("aria-label")).toBe("Notes, 1 pinned");

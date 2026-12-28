@@ -49,7 +49,7 @@ import {
   unlandedMeta,
   UserActions,
 } from "./chat/MetaLine.tsx";
-import { Age, messageCreatedAt } from "./chat/messageAge.tsx";
+import { Age, messageCreatedAt, timeMarks } from "./chat/messageAge.tsx";
 import type { AttachmentRef } from "../../src/agent/attachments.ts";
 import type {
   AppCompactionMark,
@@ -1573,6 +1573,7 @@ function Chat({
   // newest pointer is the live boundary the model's context currently
   // starts from. Two folds can land on one index, so each slot holds
   // a list.
+  const timeByMessage = timeMarks(displayed);
   const marksByIndex = new Map<number, AppCompactionMark[]>();
   const topMarks: AppCompactionMark[] = [];
   for (const mark of viewMarks) {
@@ -1934,6 +1935,7 @@ function Chat({
                         {unlanded.reply !== null && (
                           <MessageParts
                             parts={unlanded.reply}
+                            bubbles
                             sentMedia={placedMedia.byReply.get(m.id)}
                             token={token}
                             conversationId={conversationId}
@@ -1990,6 +1992,7 @@ function Chat({
                     {header}
                     <MessageParts
                       parts={m.parts}
+                      bubbles
                       sentMedia={placedMedia.byReply.get(m.id)}
                       token={token}
                       conversationId={conversationId}
@@ -2002,27 +2005,31 @@ function Chat({
                       onOpenNote={rowOpenNote}
                       onAction={onUiAction}
                     />
-                    <ActionBar
-                      message={m}
-                      busy={busy}
-                      onRetry={m.id === retryId ? retry : null}
-                      token={token}
-                      rateable={rateableIds.has(m.id)}
-                      rating={ratings[m.id]?.rating ?? null}
-                      ratingPending={ratingPending === m.id}
-                      ratingError={ratingErrors[m.id] ?? null}
-                      onRate={(vote) => rate(m.id, vote)}
-                      onBranch={() => branch(m)}
-                      branchPending={branchPending === m.id}
-                      branchError={branchErrors[m.id] ?? null}
-                    />
-                    {meta !== null && <MetaLine meta={meta} />}
+                    <div className="msg-foot">
+                      <ActionBar
+                        message={m}
+                        busy={busy}
+                        onRetry={m.id === retryId ? retry : null}
+                        token={token}
+                        rateable={rateableIds.has(m.id)}
+                        rating={ratings[m.id]?.rating ?? null}
+                        ratingPending={ratingPending === m.id}
+                        ratingError={ratingErrors[m.id] ?? null}
+                        onRate={(vote) => rate(m.id, vote)}
+                        onBranch={() => branch(m)}
+                        branchPending={branchPending === m.id}
+                        branchError={branchErrors[m.id] ?? null}
+                      />
+                      {meta !== null && <MetaLine meta={meta} />}
+                    </div>
                   </div>
                 );
               }
               const marksAt = marksByIndex.get(i);
+              const time = el === null ? undefined : timeByMessage.get(m.id);
               return (
                 <Fragment key={m.id}>
+                  {time !== undefined && <div className="time-mark">{time}</div>}
                   {el}
                   {marksAt?.map((mark, j) => (
                     <FoldMark

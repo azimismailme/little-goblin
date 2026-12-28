@@ -1259,9 +1259,16 @@ describe("home screen", () => {
 	test("an archived chat offers no note pins", async () => {
 		conversations = [conv("live"), conv("old", { archivedAt: "2026-11-01T00:00:00Z" })];
 		await open("/app/c/live");
-		expect(container.querySelector('form.composer [aria-label="Notes"]')).not.toBeNull();
+		const addItems = async () => {
+			await click('form.composer button[aria-label="Add"]');
+			const items = [...win.document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+			await click('form.composer button[aria-label="Add"]');
+			return items;
+		};
+		expect(await addItems()).toContain("Notes");
 		await goTo("/app/c/old");
 		expect(container.querySelector('form.composer [aria-label="Notes"]')).toBeNull();
+		if (container.querySelector("form.composer") !== null) expect(await addItems()).not.toContain("Notes");
 	});
 
 	test("the panel shows each bot its own reminders", async () => {

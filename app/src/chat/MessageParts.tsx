@@ -1,6 +1,6 @@
 // Transcript rendering: one message's parts → transcript elements.
 
-import { memo, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, ReactNode } from 'react';
 import { Popover, PopoverContent } from "@ui-sdk/react/popover";
 import { getToolName, isToolUIPart } from 'ai';
@@ -639,6 +639,7 @@ function MessagePartsView({
   ended,
   messages,
   sentMedia,
+  bubbles,
 }: {
   parts: UIMessage["parts"];
   token?: string | null;
@@ -662,7 +663,11 @@ function MessagePartsView({
   // their picked choice row from persisted [ui] messages.
   messages?: readonly UIMessage[] | undefined;
   sentMedia?: ReadonlyMap<string, readonly UIMessage[]> | undefined;
+  bubbles?: boolean | undefined;
 }) {
+  const bubbled = (key: number, node: ReactNode) => bubbles === true
+    ? <div key={key} className="md-prose">{node}</div>
+    : <Fragment key={key}>{node}</Fragment>;
   parts = parts.filter((part) => part.type !== "data-inserts");
   if (hasInlineParts(parts)) {
     const prose: string[] = [];
@@ -712,7 +717,7 @@ function MessagePartsView({
     }
     return (
       <>
-        <Markdown
+        {bubbled(0, <Markdown
           text={prose.join("")}
           chips={chipNodes}
           chipLabels={chipLabels}
@@ -720,7 +725,7 @@ function MessagePartsView({
           onOpenNote={onOpenNote}
           streaming={streaming}
           clipFences={clipFences}
-        />
+        />)}
         {[...imageMedia, ...audioMedia].map((part, index) => (
           <AttachmentChip
             key={`inline-media:${index}`}
@@ -742,6 +747,7 @@ function MessagePartsView({
             ended={ended}
             messages={messages}
             sentMedia={sentMedia}
+            bubbles={bubbles}
           />
         )}
       </>
@@ -884,16 +890,13 @@ function MessagePartsView({
       continue;
     }
     if (p.type === "text")
-      out.push(
-        <Markdown
-          key={i}
-          text={p.text}
-          token={token}
-          onOpenNote={onOpenNote}
-          streaming={streaming}
-          clipFences={clipFences}
-        />,
-      );
+      out.push(bubbled(i, <Markdown
+        text={p.text}
+        token={token}
+        onOpenNote={onOpenNote}
+        streaming={streaming}
+        clipFences={clipFences}
+      />));
     else if (p.type === "data-attachment")
       out.push(<AttachmentChip key={i} data={p.data} token={token ?? null} />);
     else if (p.type === "data-note")

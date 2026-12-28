@@ -179,17 +179,22 @@ describe("Composer skill staging", () => {
 		Array.from(container.querySelectorAll("button")).find(
 			(b) => b.getAttribute("aria-label") === label || b.textContent?.trim() === label,
 		) ?? null;
+	const openSkillPicker = async () => {
+		await act(async () => {
+			(buttonByLabel("Add") as unknown as HTMLElement).click();
+		});
+		const item = [...win.document.querySelectorAll('[role="menuitem"]')].find(
+			(candidate) => candidate.textContent?.trim() === "Invoke a skill",
+		) as unknown as HTMLElement;
+		await act(async () => item.click());
+	};
 
 	test("picker → staged chip → send carries the part and clears the chip", async () => {
 		root = createRoot(container);
 		act(() => {
 			root?.render(<ComposerHarness />);
 		});
-		const skillBtn = buttonByLabel("Invoke a skill");
-		expect(skillBtn).not.toBeNull();
-		await act(async () => {
-			skillBtn!.dispatchEvent(new win.Event("click", { bubbles: true }) as unknown as Event);
-		});
+		await openSkillPicker();
 		// The sheet lists the catalog, manual-only marked.
 		await act(async () => {});
 		expect(container.textContent).toContain("demo");
@@ -232,11 +237,7 @@ describe("Composer skill staging", () => {
 		act(() => {
 			root?.render(<ComposerHarness />);
 		});
-		await act(async () => {
-			buttonByLabel("Invoke a skill")!.dispatchEvent(
-				new win.Event("click", { bubbles: true }) as unknown as Event,
-			);
-		});
+		await openSkillPicker();
 		await act(async () => {});
 		const row = Array.from(container.querySelectorAll("button, [role=option]")).find((b) =>
 			b.textContent?.includes("demo"),
@@ -259,11 +260,7 @@ describe("Composer skill staging", () => {
 		act(() => {
 			root?.render(<ComposerHarness />);
 		});
-		await act(async () => {
-			buttonByLabel("Invoke a skill")!.dispatchEvent(
-				new win.Event("click", { bubbles: true }) as unknown as Event,
-			);
-		});
+		await openSkillPicker();
 		await act(async () => {});
 		const row = Array.from(container.querySelectorAll("button, [role=option]")).find((b) =>
 			b.textContent?.includes("demo"),
@@ -388,15 +385,15 @@ describe("Composer skill staging", () => {
 		root = createRoot(container);
 		await act(async () => root?.render(<ComposerHarness />));
 		const active = () => (win.document.activeElement as unknown as HTMLElement | null)?.getAttribute("aria-label");
-		const opener = container.querySelector<HTMLElement>('button[aria-label="Invoke a skill"]');
+		const opener = container.querySelector<HTMLElement>('button[aria-label="Add"]');
 		opener?.focus();
-		await act(async () => opener?.click());
+		await openSkillPicker();
 		expect(active()).toBe("Filter skills");
 		await act(async () => {
 			win.document.activeElement?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 		});
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
-		expect(active()).toBe("Invoke a skill");
+		expect(active()).toBe("Add");
 	});
 
 	test("draft restore preserves repeated skill mentions", async () => {
@@ -512,9 +509,7 @@ describe("Composer skill staging", () => {
 			previewFor(u2, "/cache/c/demo/SKILL.md"),
 		]);
 		const stageCatalogRow = async (name: string) => {
-			await act(async () => {
-				click(buttonByLabel("Invoke a skill")!);
-			});
+			await openSkillPicker();
 			await act(async () => {});
 			const row = Array.from(container.querySelectorAll("button, [role=option]")).find((b) =>
 				b.textContent?.includes(name),
@@ -524,9 +519,7 @@ describe("Composer skill staging", () => {
 			});
 		};
 		const stageTemp = async (url: string) => {
-			await act(async () => {
-				click(buttonByLabel("Invoke a skill")!);
-			});
+			await openSkillPicker();
 			await act(async () => {});
 			const link = container.querySelector('input[aria-label="GitHub skill URL"]') as HTMLElement;
 			await act(async () => {
