@@ -56,6 +56,14 @@ describe("backfill-skill-sources", () => {
 		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 	});
 
+	test("reads proposal lines from rotated logs too", () => {
+		const { home, db, log } = mkHome();
+		writeFileSync(`${log}.1`, `${doneLine({ skills: ["older"] })}\n`);
+		writeFileSync(log, `${doneLine({ skills: ["newer"] })}\n`);
+		expect(run(home, log).code).toBe(0);
+		expect(rowsAt(db).map((r) => r.skill).sort()).toEqual(["newer", "older"]);
+	});
+
 	test("records proposal lines, and --dry writes nothing", () => {
 		const { home, db, log } = mkHome();
 		writeFileSync(

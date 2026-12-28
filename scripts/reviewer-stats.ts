@@ -4,8 +4,9 @@
 // process.stdout.write — a CLI, not a goblin process (`log` is for the
 // daemon).
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { logFiles } from "../src/log.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -21,7 +22,8 @@ function parseArgs(): string {
 }
 
 const file = parseArgs();
-if (!existsSync(file)) {
+const files = logFiles(file).reverse();
+if (files.length === 0) {
 	process.stdout.write(`no log at ${file}\n`);
 	process.exit(1);
 }
@@ -89,7 +91,7 @@ function review(reviewId: string): ReviewRecord {
 	return r;
 }
 
-for (const line of readFileSync(file, "utf8").split("\n")) {
+for (const line of files.flatMap((path) => readFileSync(path, "utf8").split("\n"))) {
 	if (line.trim() === "") continue;
 	let rec: Rec;
 	try {

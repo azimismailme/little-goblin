@@ -57,6 +57,18 @@ describe("cache-report CLI", () => {
 		expect(totals.steps).toBe(3);
 	});
 
+	test("receipts in rotated files count, oldest first", () => {
+		const path = join(tmpDir(), "goblin.log");
+		writeFileSync(`${path}.1`, `${JSON.stringify(step({ inputTokens: 7 }))}\n`);
+		writeFileSync(path, `${JSON.stringify(step({ inputTokens: 5 }))}\n`);
+		const report = (count: string[]) =>
+			JSON.parse(Bun.spawnSync([process.execPath, SCRIPT, path, ...count]).stdout.toString()) as {
+				totals: { inputTokens: number };
+			};
+		expect(report([]).totals.inputTokens).toBe(12);
+		expect(report(["1"]).totals.inputTokens).toBe(5);
+	});
+
 	test("correlated receipts suppress legacy lines; a duplicate callId is rejected", () => {
 		const { report } = run([
 			call({ callId: "c1", inputTokens: 100, cacheReadTokens: 50 }),
