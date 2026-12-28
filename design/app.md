@@ -1235,7 +1235,8 @@ subagent.
   button becomes a panel icon.
 
 The phone layout does not change. It shares the panel sheet's new rows and
-tabs.
+tabs, and the new dark grey background and blue accent. The Android app's
+edge strips match the new background only from the next APK build.
 
 ### Home screen (rulings 2026-11-23, #919)
 
