@@ -216,3 +216,48 @@ test("a Telegram event waits for Telegram after the restart", async () => {
 	await end(after, () => {});
 	for (const p of [before, after]) p.store.close();
 });
+
+test.each(["stays on", "is paused"] as const)("a waiting event stays out of another event's turn unless it joins it, when its program %s", async (state) => {
+	const { dbPath } = setup();
+	const before = boot(dbPath);
+	const release = await busy(before);
+	const [first, second] = [program(before), program(before)];
+	expect(fireWebhook(before.delivery.firingDeps, first, "ping one", new Date())).toBe(true);
+	expect(fireWebhook(before.delivery.firingDeps, second, "ping two", new Date())).toBe(true);
+
+	const after = boot(dbPath, "sorted one");
+	if (state === "is paused") after.programs.update(second.id, { enabled: false });
+	const stop = after.delivery.dispatcher.start();
+	await waitUntil(() => after.model.calls() === 1 && !after.runtime.busy(after.conv.id), "the events ran");
+	after.delivery.dispatcher.pump();
+	const [seen = ""] = after.model.requests();
+	expect(seen.split("ping one")).toHaveLength(2);
+	expect(seen.split("ping two")).toHaveLength(state === "is paused" ? 1 : 2);
+	expect(after.states()).toEqual(["settled", state === "is paused" ? "failed" : "settled"]);
+	stop();
+	await end(after, () => {});
+	await end(before, release);
+	for (const p of [before, after]) p.store.close();
+});
+
+test("a mail read again after its Telegram chat rolled does not run twice", async () => {
+	const { dbPath } = setup();
+	const p = boot(dbPath, "sorted");
+	p.delivery.wakeDeps.delivery = () => new HeadlessSink();
+	const stop = p.delivery.dispatcher.start();
+	const made = program(p, { chatId: 42, threadId: null });
+	await fire(p, made, "mail");
+	await waitUntil(() => p.model.calls() === 1 && p.states()[0] === "settled", "the event ran");
+	p.store.db.run("UPDATE conversations SET created_at = '2020-01-01T00:00:00.000Z'");
+	p.store.db.run("UPDATE events SET created_at = '2020-01-01T00:00:00.000Z'");
+	p.programs.setMailHistory(made.id, "100", p.programs.get(made.id)!.mailRevision);
+	const chats = p.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM conversations");
+	const had = chats.get()!.n;
+	await fire(p, p.programs.get(made.id)!, "mail");
+	expect(chats.get()!.n).toBe(had + 1);
+	expect(p.model.calls()).toBe(1);
+	expect(p.states()).toEqual(["settled"]);
+	stop();
+	await end(p, () => {});
+	p.store.close();
+});

@@ -128,6 +128,7 @@ export interface WakeStore {
 	 *  or opens one — all in one transaction. */
 	record(input: DevelopmentInput, options?: { separate: true; messageId?: string }): { eventId: number; wakeId: number; created: boolean };
 	recordAppended(input: DevelopmentInput, messageId: string, append: () => void): WakeRecord | null;
+	waitingSeqs(conversationId: string): number[];
 	get(wakeId: number): WakeRecord | null;
 	/** Pending wakes, oldest first (optionally one conversation's). */
 	pending(conversationId?: string): WakeRecord[];
@@ -281,6 +282,11 @@ export function openWakeStore(db: Database): WakeStore {
 			CASE WHEN e.kind = 'watch' THEN json_extract(e.facts_json, '$.handoverRoots') END AS handover_roots,
 			CASE WHEN e.kind = 'program' THEN json_extract(e.facts_json, '$.program') END AS program
 		FROM wake_events w JOIN work_events e ON e.event_id = w.event_id WHERE w.wake_id = ? ORDER BY e.event_id`,
+	);
+	const qWaitingSeqs = db.query<{ history_seq: number }, [string]>(
+		`SELECT w.history_seq FROM wake_deliveries w JOIN conversations c ON c.id = w.conversation_id
+		 WHERE w.conversation_id = ? AND w.state = 'claimed' AND w.run_id IS NULL
+			AND w.history_seq IS NOT NULL AND w.claim_epoch = c.epoch`,
 	);
 	const qPending = db.query<WakeRow, [string]>(
 		"SELECT * FROM wake_deliveries WHERE state = 'pending' AND conversation_id = ? ORDER BY wake_id",
@@ -443,8 +449,8 @@ export function openWakeStore(db: Database): WakeStore {
 
 		recordAppended(input, messageId, append) {
 			return db.transaction(() => {
+				if (qEventByKey.get(input.sourceKey) != null) return null;
 				const recorded = store.record(input, { separate: true, messageId });
-				if (!recorded.created) return null;
 				const claimed = store.commit(recorded.wakeId, append);
 				if (claimed.state !== "claimed") {
 					throw new Error(`wake ${recorded.wakeId} was refused: ${claimed.lastError ?? claimed.state}`);
@@ -476,6 +482,10 @@ export function openWakeStore(db: Database): WakeStore {
 				)
 				.all(conversationId, ...eventSeqs);
 			return rows.map(rowToRecord);
+		},
+
+		waitingSeqs(conversationId) {
+			return qWaitingSeqs.all(conversationId).map((row) => row.history_seq);
 		},
 
 		commit(wakeId, append) {

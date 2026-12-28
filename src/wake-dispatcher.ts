@@ -413,6 +413,15 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 		},
 
 		hooks: {
+			waitingSeqs(conversationId) {
+				try {
+					const fenced = new Set([...unlinked.keys()].map((id) => wakes.get(id)?.historySeq));
+					return wakes.waitingSeqs(conversationId).filter((seq) => !fenced.has(seq));
+				} catch (err) {
+					log.error("wake dispatch waiting inputs failed", err, { conversation: conversationId });
+					return [];
+				}
+			},
 			begin(e) {
 				guard("run begin", () => {
 					for (const from of e.inheritFrom ?? []) {

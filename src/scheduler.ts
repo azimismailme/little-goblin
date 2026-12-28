@@ -625,7 +625,7 @@ function landEvent(
 ): number | null {
 	const landed = wakes.recordAppended(
 		{
-			sourceKey: `program:${program.id}:${conv.id}:${trigger}:${eventKey}`,
+			sourceKey: `program:${program.id}:${trigger}:${eventKey}`,
 			conversationId: conv.id,
 			kind: "program",
 			text: message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
