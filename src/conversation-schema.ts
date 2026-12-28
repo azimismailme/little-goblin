@@ -6,6 +6,7 @@ import type { Row } from "./conversation-queries.ts";
 import { ensureAppPushSchema } from "./app-push-schema.ts";
 import { ensureClaudeSessionsSchema } from "./claude-sessions.ts";
 import { log } from "./log.ts";
+import { MemoryQueue } from "./memory/queue.ts";
 import { ensureNotesSchema } from "./notes.ts";
 import { ensureChatNotePinsSchema } from "./chat-note-pins.ts";
 import { ensureProjectsSchema } from "./projects.ts";
@@ -89,6 +90,29 @@ function ensureEventIndex(db: Database, index: EventIndex, tokenizer: string): v
 				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`).changes;
 		if (rows > 0) log.info("history search index built", { index, rows });
 	}
+}
+
+function addProgramHome(db: Database): void {
+	db.transaction(() => {
+		db.run("ALTER TABLE conversations ADD COLUMN program_home TEXT");
+		const tables = db
+			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('programs', 'program_runs')")
+			.get();
+		if (tables?.n !== 2) return;
+		const linked = db.run(`UPDATE conversations SET program_home = (
+				SELECT p.target FROM program_runs r JOIN programs p ON p.id = r.program_id
+				WHERE r.id = conversations.program_run_id
+			) WHERE program_run_id IS NOT NULL`).changes;
+		const excluded = db
+			.query<{ id: string }, []>(`UPDATE conversations SET memory_excluded = 1
+				WHERE memory_excluded = 0
+				AND program_home IN (SELECT id FROM conversations WHERE memory_excluded = 1)
+				RETURNING id`)
+			.all()
+			.map(({ id }) => id);
+		const cancelled = excluded.length === 0 ? 0 : new MemoryQueue(db).cancelConversations(excluded);
+		log.info("run chats linked to their program's chat", { runs: linked, excluded: excluded.length, cancelled });
+	})();
 }
 
 export function ensureConversationSchema(db: Database): void {
@@ -192,6 +216,7 @@ export function ensureConversationSchema(db: Database): void {
 	if (!convCols.has("program_run_id")) {
 		db.run("ALTER TABLE conversations ADD COLUMN program_run_id INTEGER");
 	}
+	if (!convCols.has("program_home")) addProgramHome(db);
 	// The epoch high-water mark outlives its conversation row: a deleted
 	// id's final epoch is recorded on delete, and every later mint of the
 	// same id starts above it — a turn that captured a token under the old

@@ -59,7 +59,7 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 
 	const { to, minted } = todaysChat(db, from);
 	if (programs.length > 0) {
-		db.query("UPDATE programs SET target = ? WHERE target = ?").run(to, from);
+		movePrograms(db, from, to);
 		if (tables.has("program_proposals")) rebaseUpdateProposals(db, programs, from, to);
 	}
 	if (tables.has("program_proposals")) {
@@ -103,6 +103,11 @@ function carryRuns(db: Database, tables: Set<string>, programs: number[], from: 
 	).run(from, JSON.stringify(programs));
 }
 
+function movePrograms(db: Database, from: string, to: string): void {
+	db.query("UPDATE programs SET target = ? WHERE target = ?").run(to, from);
+	db.query("UPDATE conversations SET program_home = ? WHERE program_home = ?").run(to, from);
+}
+
 function chatOnRecord(db: Database, conversationId: string): boolean {
 	const row = db
 		.query<{ excluded: number | null }, [string, string]>(
@@ -130,7 +135,7 @@ export function moveProgramsOffDeletedChat(db: Database, from: string, post: Pos
 	);
 	if (rows.length === 0) return 0;
 	const { to } = todaysChat(db, from);
-	db.query("UPDATE programs SET target = ? WHERE target = ?").run(to, from);
+	movePrograms(db, from, to);
 	const programs = rows.map(({ id }) => id);
 	if (tables.has("program_proposals")) rebaseUpdateProposals(db, programs, from, to);
 	carryRuns(db, tables, programs, from, to);
