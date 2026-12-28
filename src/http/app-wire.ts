@@ -622,6 +622,7 @@ export interface AppApprovalsResponse {
 	mail: AppMailDraft[];
 	bots: AppBotProposal[];
 	actions: AppActionRequest[];
+	workingActions: number[];
 	/** IANA zone the scheduler evaluates crons in — cards show it. */
 	serverTimeZone: string;
 }
