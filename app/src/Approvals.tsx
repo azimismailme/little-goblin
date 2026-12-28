@@ -245,7 +245,7 @@ export function SettledActionApprovalCard({ token, id, followMs = FOLLOW_ACTION_
 		);
 	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
 	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
-	return <ActionApprovalCard key={request.state} token={token} request={request} />;
+	return <ActionApprovalCard token={token} request={request} onSettled={setRequest} />;
 }
 
 export function ActionApprovalCard({ token, request, onDone, onSettled }: {
@@ -265,6 +265,10 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	const [error, setError] = useState<string | null>(null);
 	const cardRef = useRef<HTMLElement | null>(null);
 	const decidedHere = useRef(false);
+	const keepFocus = () => {
+		const active = document.activeElement;
+		if (active === document.body || cardRef.current?.contains(active) === true) cardRef.current?.focus();
+	};
 	const publicParsed = request.tool === "public_lookup" ? parsePublicLookupArgs(request.args) : null;
 	const outcomeText = outcome === "mismatch" ? "This request changed. Nothing ran." : outcome;
 	const binding = {
@@ -277,8 +281,16 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 		try {
 			const result = await decideActionApproval(token, request.id, "stop", binding);
 			if (result.status === "settled") return;
-			if (settled) setOutcome(result.status);
+			keepFocus();
 			setRunning(false);
+			if (settled) {
+				setOutcome(result.status);
+				onSettled?.({
+					...request,
+					state: result.status,
+					...(result.outcome === undefined ? {} : { outcome: result.outcome }),
+				});
+			}
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -294,6 +306,13 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	useEffect(() => {
 		if (settled && decidedHere.current) cardRef.current?.focus();
 	}, [settled]);
+	useEffect(() => {
+		if ((outcome !== "approved" && outcome !== "running") || request.state === "pending" || request.state === outcome) return;
+		if (running && request.state !== "running" && cardRef.current?.contains(document.activeElement) === true) cardRef.current.focus();
+		setOutcome(request.state);
+		setRunning(request.state === "running");
+		setArtifact(request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null);
+	}, [request, outcome, running]);
 	const decide = async (action: "approve" | "decline") => {
 		if (busy || settled) return;
 		decidedHere.current = true;

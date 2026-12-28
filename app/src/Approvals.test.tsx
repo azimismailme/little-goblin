@@ -601,11 +601,36 @@ test("a card opened while its action runs follows it to its end, also after a fa
 	expect(cardButton("Stop")).toBeDefined();
 	await nextRead(3);
 	expect(cardButton("Stop")).toBeDefined();
+	cardButton("Stop")?.focus();
 	await nextRead(4);
 	expect(title()).toContain("failed");
+	expect(document.activeElement === container.querySelector("article")).toBe(true);
 	expect(cardButton("Stop")).toBeUndefined();
 	await act(async () => Bun.sleep(60));
 	expect(reads).toBe(4);
+});
+
+test("Stop on a followed card ends the reads and keeps the focus on the card", async () => {
+	let reads = 0;
+	globalThis.fetch = Object.assign(
+		async (_input: unknown, init?: RequestInit) => {
+			if (init?.method === "POST") return Response.json({ status: "stopped" });
+			reads++;
+			return Response.json({ ...ACTION, state: "running" });
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} followMs={20} />));
+	cardButton("Stop")?.focus();
+	await act(async () => cardButton("Stop")?.click());
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
+	expect(document.activeElement === container.querySelector("article")).toBe(true);
+	const after = reads;
+	await act(async () => Bun.sleep(80));
+	expect(reads).toBe(after);
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
 });
 
 test("a public lookup card with a hidden character shows only the alert and Decline", async () => {
