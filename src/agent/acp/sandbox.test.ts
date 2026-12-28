@@ -43,7 +43,7 @@ describe("acp sandbox", () => {
 	test("binds only the devin version dir and credentials from home, with net and clean env", async () => {
 		const home = tmpDir("goblin-acp-home-");
 		const f = fixture(home);
-		const sandbox = prepareAcpSandbox({
+		const sandbox = await prepareAcpSandbox({
 			command: f.binary,
 			home,
 			bwrap: process.execPath,
@@ -78,68 +78,68 @@ describe("acp sandbox", () => {
 				"acp",
 			]);
 		} finally {
-			sandbox.cleanup();
+			await sandbox.cleanup();
 		}
 		expect(existsSync(sandbox.settingsDir)).toBe(false);
 	});
 
-	test("missing bwrap, binary or credentials fail with a named error before any spawn", () => {
+	test("missing bwrap, binary or credentials fail with a named error before any spawn", async () => {
 		const home = tmpDir("goblin-acp-home-");
 		const f = fixture(home);
-		expect(() =>
+		await expect(
 			prepareAcpSandbox({
 				command: f.binary,
 				home,
 				bwrap: join(home, "missing-bwrap"),
 			}),
-		).toThrow(/bubblewrap \(bwrap\) is missing/);
-		expect(() =>
+		).rejects.toThrow(/bubblewrap \(bwrap\) is missing/);
+		await expect(
 			prepareAcpSandbox({
 				command: join(home, "missing-devin/bin/devin"),
 				home,
 				bwrap: process.execPath,
 			}),
-		).toThrow(/Devin binary is missing/);
-		expect(() =>
+		).rejects.toThrow(/Devin binary is missing/);
+		await expect(
 			prepareAcpSandbox({
 				command: "devin-missing-from-path-xyz",
 				home,
 				bwrap: process.execPath,
 			}),
-		).toThrow(/Devin binary is missing/);
-		expect(() =>
+		).rejects.toThrow(/Devin binary is missing/);
+		await expect(
 			prepareAcpSandbox({
 				command: f.binary,
 				home,
 				credentials: join(home, "no-credentials.toml"),
 				bwrap: process.execPath,
 			}),
-		).toThrow(/credentials file is missing/);
+		).rejects.toThrow(/credentials file is missing/);
 		const noCredHome = tmpDir("goblin-acp-nocred-");
 		const noCredBinary = fixture(noCredHome).binary;
 		rmSync(join(noCredHome, ".local/share/devin/credentials.toml"));
-		expect(() =>
+		await expect(
 			prepareAcpSandbox({
 				command: noCredBinary,
 				home: noCredHome,
 				bwrap: process.execPath,
 			}),
-		).toThrow(/credentials file is missing.*credentials\.toml/);
+		).rejects.toThrow(/credentials file is missing.*credentials\.toml/);
 		const wrongDir = join(home, "plain");
 		mkdirSync(wrongDir, { recursive: true });
 		const wrongBinary = join(wrongDir, "devin");
 		writeFileSync(wrongBinary, "#!/bin/sh\nexit 0\n");
 		chmodSync(wrongBinary, 0o755);
-		expect(() =>
+		await expect(
 			prepareAcpSandbox({
 				command: wrongBinary,
 				home,
 				bwrap: process.execPath,
 			}),
-		).toThrow(/not inside a version bin\/ directory/);
+		).rejects.toThrow(/not inside a version bin\/ directory/);
 	});
 
-	test("real bwrap cannot read a file outside the sandbox", () => {
+	test("real bwrap cannot read a file outside the sandbox", async () => {
 		const bwrap = Bun.which("bwrap");
 		if (bwrap === null) {
 			console.log("skip real bwrap sandbox test: bwrap not found on PATH");
@@ -150,7 +150,7 @@ describe("acp sandbox", () => {
 		const outsideDir = tmpDir("goblin-acp-outside-");
 		const marker = join(outsideDir, "marker.txt");
 		writeFileSync(marker, "OUTSIDE-MARKER-SECRET");
-		const sandbox = prepareAcpSandbox({ command: f.binary, home });
+		const sandbox = await prepareAcpSandbox({ command: f.binary, home });
 		try {
 			const prefix = sandbox.argv.slice(0, -2);
 			const res = Bun.spawnSync([...prefix, "/usr/bin/cat", marker], {
@@ -163,7 +163,7 @@ describe("acp sandbox", () => {
 			expect(out).not.toContain("OUTSIDE-MARKER-SECRET");
 			expect(err).toContain("No such file or directory");
 		} finally {
-			sandbox.cleanup();
+			await sandbox.cleanup();
 		}
 	});
 });

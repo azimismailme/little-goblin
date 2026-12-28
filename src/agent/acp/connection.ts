@@ -38,7 +38,7 @@ export type AcpConnect = (input: AcpConnectInput) => Promise<AcpPromptResult>;
 
 export interface AcpLaunchOverride {
 	argv: string[];
-	cleanup(): void;
+	cleanup(): void | Promise<void>;
 }
 
 const configOptionSchema = z.looseObject({
@@ -136,6 +136,15 @@ function mapPromptResult(parsed: PromptResultRaw): AcpPromptResult {
 	return { stopReason: parsed.stopReason, usage };
 }
 
+function killDevin(proc: Bun.Subprocess, conversation: string): void {
+	if (proc.exitCode !== null || proc.signalCode !== null) return;
+	try {
+		proc.kill("SIGKILL");
+	} catch (err) {
+		log.warn("acp process kill failed", err, { conversation });
+	}
+}
+
 export async function connectAcp(
 	input: AcpConnectInput,
 	launchOverride?: AcpLaunchOverride,
@@ -175,10 +184,11 @@ export async function connectAcp(
 	try {
 		launch =
 			launchOverride ??
-			prepareAcpSandbox({
+			(await prepareAcpSandbox({
 				command: input.command,
 				credentials: input.credentials,
-			});
+			}));
+		if (signal.aborted) throw new Error("acp aborted");
 		const toolsServer = openLentTools({
 			tools: input.tools,
 			signal: AbortSignal.any([signal, connectionController.signal]),
@@ -236,6 +246,14 @@ export async function connectAcp(
 				askWaitReject = null;
 				reject(err);
 			}
+		};
+
+		const throwIfFatal = (): void => {
+			if (fatalError !== null) throw fatalError;
+		};
+
+		const throwIfLeftAsk = (): void => {
+			if (leftAskError !== null) throw leftAskError;
 		};
 
 		const markAsk = (): void => {
@@ -354,9 +372,7 @@ export async function connectAcp(
 			if (abortTimer === null) {
 				abortTimer = after(2000, "acp left ask mode", () => {
 					failAll(error);
-					try {
-						proc.kill("SIGKILL");
-					} catch {}
+					killDevin(proc, conversation);
 				});
 			}
 		};
@@ -371,9 +387,7 @@ export async function connectAcp(
 			const update = outer.data.update;
 			const type = update.sessionUpdate;
 			if (type === "agent_message_chunk" || type === "agent_thought_chunk") {
-				const content = updateContentSchema.safeParse(
-					(update as { content?: unknown }).content,
-				);
+				const content = updateContentSchema.safeParse(update.content);
 				if (content.success && content.data.type === "text" && content.data.text !== undefined) {
 					if (type === "agent_message_chunk") input.onText?.(content.data.text);
 					else input.onReasoning?.(content.data.text);
@@ -511,16 +525,12 @@ export async function connectAcp(
 				if (abortTimer === null) {
 					abortTimer = after(2000, "acp cancel grace", () => {
 						failAll(new Error("acp aborted"));
-						try {
-							proc.kill("SIGKILL");
-						} catch {}
+						killDevin(proc, conversation);
 					});
 				}
 			} else {
 				failAll(new Error("acp aborted"));
-				try {
-					proc.kill("SIGKILL");
-				} catch {}
+				killDevin(proc, conversation);
 			}
 		};
 		signal.addEventListener("abort", onAbort, { once: true });
@@ -579,9 +589,9 @@ export async function connectAcp(
 			setModeResultSchema,
 		);
 		if (!askConfirmed) await waitForAsk();
-		if (fatalError !== null) throw fatalError;
+		throwIfFatal();
 		if (!askConfirmed) throw new Error("acp mode was not confirmed as ask");
-		if (leftAskError !== null) throw leftAskError;
+		throwIfLeftAsk();
 		stopHandshakeTimer();
 		input.onReady?.();
 		const prompt = await sendRequest(
@@ -589,7 +599,7 @@ export async function connectAcp(
 			{ sessionId, prompt: [{ type: "text", text: input.prompt }] },
 			promptResultSchema,
 		);
-		if (leftAskError !== null) throw leftAskError;
+		throwIfLeftAsk();
 		finished = true;
 		return mapPromptResult(prompt);
 	} catch (err) {
@@ -609,13 +619,14 @@ export async function connectAcp(
 		if (child !== null) {
 			try {
 				Promise.resolve(child.stdin.end()).catch(() => undefined);
-			} catch {}
-			try {
-				if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-			} catch {}
-			try {
-				await child.exited;
-			} catch {}
+			} catch (err) {
+				log.debug("acp process input close failed", {
+					conversation,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+			killDevin(child, conversation);
+			await Promise.allSettled([child.exited]);
 			await Promise.allSettled([
 				drainStderr ?? Promise.resolve(),
 				readOutput ?? Promise.resolve(),
@@ -629,6 +640,6 @@ export async function connectAcp(
 				log.warn("acp tools server close failed", err, { conversation });
 			}
 		}
-		launch?.cleanup();
+		await launch?.cleanup();
 	}
 }

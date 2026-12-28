@@ -23,7 +23,7 @@ import { promptText, safeJson, serializePrompt } from "../claude-code/prompt.ts"
 import { stoppedByCaller } from "../providers.ts";
 import { connectAcp } from "./connection.ts";
 import type { AcpConnect, AcpPromptResult, AcpUsage } from "./connection.ts";
-import type { AcpStep } from "./mod.ts";
+import type { AcpStep } from "./step.ts";
 
 const jsonSchema = z.json();
 
@@ -32,8 +32,10 @@ function modelOutput(output: unknown): ToolResultOutput {
 	try {
 		const parsed = jsonSchema.safeParse(JSON.parse(JSON.stringify(output ?? null)));
 		if (parsed.success) return { type: "json", value: parsed.data };
-	} catch {}
-	return { type: "text", value: safeJson(output) };
+		return { type: "text", value: safeJson(output) };
+	} catch {
+		return { type: "text", value: safeJson(output) };
+	}
 }
 
 function usageTotals(usage: AcpUsage | null): Usage | null {

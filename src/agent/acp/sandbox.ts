@@ -1,15 +1,14 @@
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import {
 	accessSync,
 	constants,
 	existsSync,
-	mkdtempSync,
 	realpathSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { tempDir } from "../../dispose.ts";
 
 export const ACP_SETTINGS_JSON =
 	'{"permissions":{"deny":["webfetch","web_search","Fetch(*)","read","Read(**)"]}}';
@@ -17,7 +16,7 @@ export const ACP_SETTINGS_JSON =
 export interface AcpSandbox {
 	argv: string[];
 	settingsDir: string;
-	cleanup(): void;
+	cleanup(): Promise<void>;
 }
 
 function isExecutable(path: string): boolean {
@@ -33,12 +32,12 @@ function expandHome(path: string, home: string): string {
 	return path.startsWith("~/") ? join(home, path.slice(2)) : path;
 }
 
-export function prepareAcpSandbox(input: {
+export async function prepareAcpSandbox(input: {
 	command: string;
 	credentials?: string | undefined;
 	home?: string | undefined;
 	bwrap?: string | undefined;
-}): AcpSandbox {
+}): Promise<AcpSandbox> {
 	const home = input.home ?? homedir();
 	const bwrap = input.bwrap ?? Bun.which("bwrap");
 	if (bwrap === null || !isExecutable(bwrap)) {
@@ -68,7 +67,8 @@ export function prepareAcpSandbox(input: {
 	if (!existsSync(credentials)) {
 		throw new Error(`acp sandbox: Devin credentials file is missing (${credentials})`);
 	}
-	const settingsDir = mkdtempSync(join(tmpdir(), "goblin-acp-"));
+	await using setup = new AsyncDisposableStack();
+	const settingsDir = setup.use(await tempDir("goblin-acp-")).path;
 	const settingsPath = join(settingsDir, "config.json");
 	writeFileSync(settingsPath, ACP_SETTINGS_JSON, { mode: 0o600 });
 	const relativeBinary = realBinary.slice(versionDir.length + 1);
@@ -147,14 +147,10 @@ export function prepareAcpSandbox(input: {
 		`/opt/devin/${relativeBinary}`,
 		"acp",
 	];
-	let cleaned = false;
+	const owned = setup.move();
 	return {
 		argv,
 		settingsDir,
-		cleanup: () => {
-			if (cleaned) return;
-			cleaned = true;
-			rmSync(settingsDir, { recursive: true, force: true });
-		},
+		cleanup: () => owned.disposeAsync(),
 	};
 }

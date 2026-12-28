@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { ownedReader } from "../../dispose.ts";
 import { log } from "../../log.ts";
 import { inputJsonSchema, isDeclared, isHosted } from "../../tool.ts";
 import type { JSONObject } from "../../message.ts";
@@ -87,18 +88,17 @@ export function openLentTools(input: {
 	const readBody = async (req: Request): Promise<string | null> => {
 		const declared = Number(req.headers.get("content-length") ?? "");
 		if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
-		const reader = req.body?.getReader();
-		if (reader === undefined) return "";
+		const body = req.body;
+		if (body === null) return "";
+		await using owner = ownedReader<Uint8Array>(body);
+		const { reader } = owner;
 		const chunks: Uint8Array[] = [];
 		let total = 0;
 		for (;;) {
 			const next = await reader.read();
 			if (next.done) break;
 			total += next.value.byteLength;
-			if (total > MAX_BODY_BYTES) {
-				await reader.cancel();
-				return null;
-			}
+			if (total > MAX_BODY_BYTES) return null;
 			chunks.push(next.value);
 		}
 		const merged = new Uint8Array(total);

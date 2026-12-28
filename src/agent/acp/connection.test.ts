@@ -9,7 +9,7 @@ import { TurnState } from "../../turn/state.ts";
 import { fakeAcp, type FakeAcpScript } from "../../testkit/fake-acp.ts";
 import { waitUntil } from "../../testkit.ts";
 import { createAcpEngine } from "./engine.ts";
-import type { AcpStep } from "./mod.ts";
+import type { AcpStep } from "./step.ts";
 
 interface RecMember extends WireMember {
 	chunks: MessageChunk[];
@@ -287,7 +287,7 @@ describe("acp connection", () => {
 					await new Promise<void>((resolve) => {
 						if (context.abortSignal?.aborted === true) resolve();
 						else context.abortSignal?.addEventListener("abort", () => resolve(), { once: true });
-						release.promise.then(() => resolve());
+						void release.promise.then(() => resolve());
 					});
 					return "late";
 				},

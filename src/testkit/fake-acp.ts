@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AcpConnect, AcpConnectInput, AcpPromptResult } from "../agent/acp/connection.ts";
 import { connectAcp } from "../agent/acp/connection.ts";
+import { sleep } from "../timing.ts";
 
 export type FakeAcpStep =
 	| { type: "text"; text: string }
@@ -132,10 +133,12 @@ function runChild(script: ChildScript): void {
 			}),
 		});
 		const text = await res.text();
-		let body: unknown = text;
+		let body: unknown;
 		try {
 			body = JSON.parse(text);
-		} catch {}
+		} catch {
+			body = text;
+		}
 		return { status: res.status, ok: res.ok, body };
 	};
 
@@ -275,7 +278,7 @@ function runChild(script: ChildScript): void {
 					},
 				});
 				log({ type: "mode", mode: step.mode, via });
-				await new Promise<void>((resolve) => setTimeout(resolve, 25));
+				await sleep(25);
 				continue;
 			}
 			if (step.type === "list-tools") {
