@@ -181,7 +181,7 @@ export function NotesIndex({
 				</div>
 			)}
 			<div className="proj-sec-head">
-				<h2 className="ops-h2">Notes</h2>
+				<h2 className="ops-h2 phone-title">Notes</h2>
 				<button type="button" className="addbtn proj-btn" disabled={busy} onClick={() => {
 					void newNote().catch((err: unknown) => console.error("create note failed", err));
 				}}>

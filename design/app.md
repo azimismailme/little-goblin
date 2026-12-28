@@ -504,6 +504,15 @@ chat's own name matters more than its parent's. Accepted limit: at
 721–790px with a chat and both side panes open, the title gets 0–60px;
 hiding a pane gives it room, and rename stays available from the list.
 
+**One title on phones, no strip in own bubbles (decided by the operator,
+2026-12-27).** At phone width a page names itself once. The top bar keeps
+the title and the page's own heading stays for screen readers only. A bot
+page is the other way round: its header keeps the name beside the avatar.
+Where a pointer can hover, Copy and Edit sit to the left of the operator's
+bubble, stacked in a cramped column, so the bubble holds no hidden row.
+On touch they stay inside the bubble, always visible. Desktop titles do not
+change.
+
 **Chat header (ruling 2026-11-27, #984).** The chat title is on the left;
 on chat pages it is the heading, and the word "goblin" stays only for
 screen readers. Every tool is in one group on the right: a ⋯ Chat tools

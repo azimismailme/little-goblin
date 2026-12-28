@@ -340,7 +340,7 @@ export function AttentionView({
 
 	return (
 		<div className="ops attn-page">
-			<h1 className="attn-title">Attention</h1>
+			<h1 className="attn-title phone-title">Attention</h1>
 			{attention.error !== null && <LoadFailed what="what needs you" reason={describe(attention.error)} onRetry={attention.refresh} />}
 			{memoryStatusErr !== null && <p className="error" role="alert">{memoryStatusErr}</p>}
 			<p className="attn-summary" aria-live="polite">

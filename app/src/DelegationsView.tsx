@@ -260,7 +260,7 @@ export function DelegationsView({
 	return (
 		<div className="ops">
 			{error !== null && <LoadFailed what="delegations" reason={describe(error)} onRetry={refresh} />}
-			<h2 className="ops-h2">Delegations ({data.delegations.length})</h2>
+			<h2 className="ops-h2 phone-title">Delegations ({data.delegations.length})</h2>
 			{warn !== null && (
 				<div className="error deleg-stop-warn" role="alert">
 					<p>Stopped {warn.name}, with warnings:</p>
