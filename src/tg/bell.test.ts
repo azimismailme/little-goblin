@@ -96,6 +96,39 @@ describe("makeBellSink", () => {
 		h.store.close();
 	});
 
+	test.each([
+		["a finished turn", { kind: "completed" }, "A private chat has an answer."],
+		["a failed turn", { kind: "error", message: "zanzibar broke" }, "A turn failed in a private chat."],
+	] as const)("a chat with memory off rings for %s without its title or words", async (_name, done, line) => {
+		const h = harness({ allowedUsers: [1], publicUrl: "https://g.example" });
+		const conv = appConv(h.store, "secret zanzibar plan");
+		const dm = h.store.rollDm(1, "/w");
+		const sink = makeBellSink(h.deps, conv);
+		h.store.setMeta(conv.id, { memoryExcluded: true });
+		reply(h.store, conv.id, "the zanzibar budget is ready");
+		await sink.onDone(done);
+		expect(h.sent.map((s) => s.text)).toEqual([line]);
+		expect(h.sent[0]!.markup).toEqual({
+			inline_keyboard: [[{ text: "Open in app", url: "https://g.example/app/c/spun-1" }]],
+		});
+		expect(h.store.history(dm.id).at(-1)!.parts).toEqual([{ type: "text", text: line }]);
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		expect(h.pings.lookup(1, 1001)).toBe(conv.id);
+		h.store.close();
+	});
+
+	test.each(["back on", "deleted"])("a turn that began private stays private when the chat is %s before the ring", async (change) => {
+		const h = harness({ allowedUsers: [1] });
+		const chat = appConv(h.store, "secret zanzibar plan");
+		h.store.setMeta(chat.id, { memoryExcluded: true });
+		const sink = makeBellSink(h.deps, h.store.get(chat.id)!);
+		if (change === "deleted") h.store.deleteConversation(chat.id);
+		else h.store.setMeta(chat.id, { memoryExcluded: false });
+		await sink.onDone({ kind: "error", message: "zanzibar broke" });
+		expect(h.sent.map((s) => s.text)).toEqual(["A turn failed in a private chat."]);
+		h.store.close();
+	});
+
 	test("a long reply cut at an emoji never sends half of it", async () => {
 		const h = harness({ allowedUsers: [1] });
 		const conv = appConv(h.store);

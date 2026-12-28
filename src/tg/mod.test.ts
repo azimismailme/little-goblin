@@ -1415,6 +1415,20 @@ describe("ping replies (Spin-off)", () => {
 		h.store.close();
 	});
 
+	test("a reply to a private chat's ring is acknowledged without its title", async () => {
+		const h = routerHarness();
+		const app = h.store.forkToApp(h.store.resolve({ kind: "dm", chatId: 1 }, "/w").id, "spun-1", "/w", "the work");
+		h.store.setMeta(app.id, { memoryExcluded: true });
+		h.env.deps = {
+			...h.env.deps,
+			runtime: { submitPersisted: () => true, busy: () => false } as unknown as Runtime,
+		};
+		await flushTest(h.env, app.id, [{ parts: [{ type: "text", text: "looks good" }], replyTo: 7, chatId: 1 }]);
+		await waitUntil(() => h.apiCalls.some((c) => c.text?.startsWith("sent to") === true), "ack sent");
+		expect(h.apiCalls.find((c) => c.text?.startsWith("sent to") === true)?.text).toBe("sent to a private chat");
+		h.store.close();
+	});
+
 	// App-lane flush: commit, delivery-only "sent to" ack on the DM,
 	// headless submit — no titling exists on this lane.
 	test("the app flush acks the DM and submits with the bell sink", async () => {
