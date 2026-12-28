@@ -311,6 +311,26 @@ describe("provider readiness", () => {
 		expect(r.detail).toContain("vision.model=openrouter/acme/no-such-eyes not in cached catalog");
 	});
 
+	test("an acp provider reports whether its login file exists, with no model ref", async () => {
+		const f = fixture();
+		const credentials = join(f.home, "devin-credentials.toml");
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({
+				...orConfig,
+				providers: {
+					...orConfig.providers,
+					devin: { kind: "acp", agent: "devin", command: "devin", credentials },
+				},
+			}),
+		);
+		const missing = finding(await runHealth(f.options), "provider.devin");
+		expect(missing.status).toBe("warn");
+		expect(missing.detail).toContain("no Devin credentials file");
+		writeFileSync(credentials, "fixture\n");
+		expect(finding(await runHealth(f.options), "provider.devin").status).toBe("pass");
+	});
+
 	test("a provider with no model refs skips; absent config skips too", async () => {
 		const f = fixture();
 		writeFileSync(

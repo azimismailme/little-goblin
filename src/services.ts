@@ -29,6 +29,7 @@ export const serviceNames: Record<string, string> = {
 	gemini: "Google Gemini",
 	zai: "Z.ai",
 	codex: "ChatGPT",
+	acp: "Devin (ACP)",
 };
 
 export interface ProviderPreset {

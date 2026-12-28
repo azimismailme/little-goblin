@@ -43,7 +43,7 @@ Mechanisms borrowed, not scope:
 `spawn` creates a conversation that has a `parent` (the origin
 conversation) and an agent type. That conversation runs on the same
 `Runtime` (`runtime.ts` → `submit`) as every other conversation: the
-same engines (ai-sdk, claude-code), turn journal, compaction, tool
+same engines (ai-sdk, claude-code, acp), turn journal, compaction, tool
 authority and logging. There is **no second agent loop and no second
 model catalog**.
 
@@ -52,7 +52,8 @@ model catalog**.
   description tells goblin to write a self-contained task.
 - **Model.** The agent type's `model` (a configured model reference),
   else the parent's model. All of goblin's providers work, including the
-  [Claude Code subscription engine](model.md#the-claude-code-engine--a-second-turn-engine).
+  [Claude Code subscription engine](model.md#the-claude-code-engine--a-second-turn-engine)
+  and [Devin through ACP](#acp-subagents).
 - **Tools.** The agent type's allowlist, limited to the tools the parent
   turn has. `script` follows the same rule: a type that lists its tools
   gets `script` only by naming it. A child never gets `agent` (depth 1), `delegate` (only the
@@ -145,6 +146,71 @@ second in-turn reader.
   The child's status stays `done`, and one line before its result says that
   the loop detector cut it. Only children on the ai-sdk engine: the Claude
   engine has no loop detector.
+
+### ACP subagents
+
+**Decision (operator, 2026-12-27, #1381):** A private agent child can run
+on Devin through the Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio).
+Configure one provider:
+
+```json5
+providers: {
+  devin: {
+    kind: "acp",
+    agent: "devin",
+    command: "devin",
+    credentials: "~/.local/share/devin/credentials.toml",
+  },
+}
+```
+
+`command` is the binary name or path. Goblin passes the credentials path to
+the sandbox and never opens the file. An agent type with an ACP model must
+list its `tools`; spawn refuses it before a child exists.
+Every later turn checks again: the type file must still list each tool the
+child holds, so a child that inherited its tools cannot run on Devin after
+its provider changes.
+
+**Child-only.** An ACP model ref is refused for a normal chat, a public
+child, and every other model slot (`model`, `titleModel`, favorites, picker
+models, reviewer and vision models). Only an agent type file names it. The
+child runs turn by turn: each turn starts one fresh ACP session with the
+system prompt and the transcript. Steers wait for the child's next turn.
+Compaction summarizes on the same ACP model with no tools, for a private
+child only. A branch from an ACP child is a normal chat, so it starts on the
+default model.
+
+**Four layers keep its tools to what Goblin lends:**
+
+1. **Child-only.** Main chats and public children cannot select an ACP
+   model. A public child never starts Devin.
+2. **Sandbox.** `bwrap` gives Devin an empty home and `/work`, read-only
+   system directories, and only the Devin program file and its credentials file
+   from the operator's home, never a folder. A per-run mode-600 settings
+   file denies Devin's built-in `read`, `Read(**)`, `webfetch`, `web_search`
+   and `Fetch(*)`. This stops Devin from reading local files or fetching URLs
+   with its own tools. Network stays on for Devin's API.
+3. **Ask mode.** Devin starts in `ask` mode. Ask mode alone was measured
+   NOT to be a boundary: Devin's own `read` tool read a file outside its
+   folder without asking. Every lent tool is listed with
+   `annotations: { readOnlyHint: true }`, which opens Devin's ask-mode gate
+   for it. The hint is only Devin's gate; Goblin's tool fence stays the
+   authority.
+   If Devin reports leaving ask mode, Goblin stops lending tools at once,
+   cancels the run and fails it with `acp left ask mode`.
+4. **Permission allow-list.** When Devin asks permission for a tool call,
+   Goblin allows `allow_once` only when its permission rule is
+   `mcp__goblin__<lent tool>`. Shell calls, other MCP servers, unknown rules
+   and calls without a rule are refused and logged. Each lent tool then runs
+   through Goblin's own handler, schema validation and fence. Hosted tools
+   are not lent.
+
+A failed handshake fails before the prompt: the model must be confirmed in
+the returned config options, and `ask` mode must be confirmed by an update.
+An empty reply with `end_turn` is a failure.
+
+Accepted risks: a lent tool's output goes to Devin's servers; Devin's own
+login file is readable inside its sandbox.
 
 ## `delegate`: external harness runs on hc
 

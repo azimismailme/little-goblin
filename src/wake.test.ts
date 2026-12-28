@@ -431,6 +431,7 @@ test(`${make === sdkScript ? "ai-sdk" : "claude-code"}: agent child completion w
 		bell: (conv) => wakeDeps.bell(conv),
 		maxRunning: () => 3,
 		now: () => new Date("2026-11-24T00:00:00.000Z"),
+		providerKind: () => undefined,
 	});
 
 	const { child } = await engine.spawn({

@@ -207,6 +207,50 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("an acp subagent model is refused for an app conversation", async () => {
+		const { http, call, store, configRef, configWrites } = setup({ token: APP_TOKEN_NAME });
+		try {
+			configRef.current.providers["devin"] = {
+				kind: "acp",
+				agent: "devin",
+				command: "devin",
+			};
+			const create = await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					id: "acp-draft",
+					initialModelSettings: { model: "devin/swe-2-1-medium", thinking: "medium" },
+				}),
+			});
+			expect(create.status).toBe(422);
+			expect(store.get("app/acp-draft")).toBeNull();
+			const created = await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "acp-guard" }),
+			});
+			expect(created.status).toBe(201);
+			const patched = await call("/api/app/conversations/acp-guard/config", {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model: "devin/swe-2-1-medium" }),
+			});
+			expect(patched.status).toBe(422);
+			expect(((await patched.json()) as { error: string }).error).toContain(
+				'provider "devin" is a subagent-only provider',
+			);
+			expect(store.readAppSettings("app/acp-guard", configRef.current)).toEqual({
+				model: "zai/m",
+				thinking: "medium",
+			});
+			expect(configWrites.count).toBe(0);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
 	const engines = [sdkScript, claudeScript] as const;
 	const engineName = (make: (typeof engines)[number]) => make === sdkScript ? "ai-sdk" : "claude-code";
 	test("create, list, and history ride the app pool only", async () => {
@@ -3253,6 +3297,30 @@ describe("app conversation branch", () => {
 			});
 			const { id } = (await res.json()) as { id: string };
 			expect(store.readAppSettings(id, configRef.current)).toEqual({ model: "zai/m2", thinking: "high" });
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a branch of an acp subagent starts on the default model", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createConv(call, { id: "chat-01", initialModelSettings: { model: "zai/m2", thinking: "high" } });
+			await createAndChat(call, "first");
+			configRef.current.providers["zai2"] = configRef.current.providers["zai"]!;
+			configRef.current.model = "zai2/m";
+			configRef.current.providers["zai"] = { kind: "acp", agent: "devin", command: "devin" };
+			const source = await history(call, "chat-01");
+			const res = await postJson(call, "/api/app/conversations/chat-01/branch", {
+				messageId: source.messages[1]!.id,
+			});
+			expect(res.status).toBe(201);
+			const { id } = (await res.json()) as { id: string };
+			expect(store.readAppSettings(id, configRef.current)).toEqual({
+				model: "zai2/m",
+				thinking: configRef.current.thinking,
+			});
+			expect((await history(call, id.replace(/^app\//, ""))).messages).toHaveLength(2);
 		} finally {
 			http.stop();
 		}

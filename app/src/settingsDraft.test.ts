@@ -131,6 +131,40 @@ const draft = (over: Partial<SettingsDraft> = {}): SettingsDraft => ({
 });
 
 describe("draftFromConfig", () => {
+	test("an acp provider round-trips command and credentials byte-equal", () => {
+		const c = baseConfig();
+		c.providers.devin = { kind: "acp", agent: "devin", command: "devin" };
+		const { draft: d, providers } = draftFromConfig(c);
+		expect(providers.find((p) => p.name === "devin")).toMatchObject({
+			kind: "acp",
+			agent: "devin",
+			command: "devin",
+		});
+		expect(providers.find((p) => p.name === "devin")).not.toHaveProperty("credentials");
+		expect(
+			JSON.stringify(bodyFromDraft(d, providers, authDefaults).providers["devin"]),
+		).toBe(JSON.stringify({ kind: "acp", agent: "devin", command: "devin" }));
+
+		const explicit = baseConfig();
+		explicit.providers.devin = {
+			kind: "acp",
+			agent: "devin",
+			command: "/opt/devin/bin/devin",
+			credentials: "/tmp/creds.toml",
+		};
+		const second = draftFromConfig(explicit);
+		expect(
+			JSON.stringify(bodyFromDraft(second.draft, second.providers, authDefaults).providers["devin"]),
+		).toBe(
+			JSON.stringify({
+				kind: "acp",
+				agent: "devin",
+				command: "/opt/devin/bin/devin",
+				credentials: "/tmp/creds.toml",
+			}),
+		);
+	});
+
 	test("a delegation block round-trips harnesses and args", () => {
 		const c = baseConfig();
 		c.delegation = delegationConfigSchema.parse({

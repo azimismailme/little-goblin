@@ -399,6 +399,18 @@ describe("module boundaries", () => {
 		}
 	});
 
+	test("ACP wire methods are owned only by src/agent/acp", () => {
+		const acpWire = /session\/request_permission|["']session\/prompt["']/;
+		const offenders = walk(ROOT)
+			.filter((file) => !file.split(sep).includes("node_modules"))
+			.map(repoPath)
+			.filter((name) => !name.endsWith(".test.ts"))
+			.filter((name) => name !== "src/testkit/fake-acp.ts")
+			.filter((name) => !name.startsWith("src/agent/acp/"))
+			.filter((name) => acpWire.test(readFileSync(join(ROOT, name), "utf8")));
+		expect(offenders).toEqual([]);
+	});
+
 	test("the t3 CLI is spawned only by src/t3.ts", () => {
 		const offenders = walk(ROOT)
 			// Dependency trees and tool caches are not goblin's code.

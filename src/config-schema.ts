@@ -38,6 +38,7 @@ export const providerKinds = [
 	"openrouter",
 	"codex",
 	"claude-code",
+	"acp",
 ] as const;
 export const providerSchema = z.discriminatedUnion("kind", [
 	z
@@ -79,6 +80,14 @@ export const providerSchema = z.discriminatedUnion("kind", [
 		.object({
 			kind: z.literal("claude-code"),
 			auth: z.string().min(1).default(authDefaults.claudeCode),
+		})
+		.strict(),
+	z
+		.object({
+			kind: z.literal("acp"),
+			agent: z.literal("devin"),
+			command: z.string().min(1).default("devin"),
+			credentials: z.string().min(1).optional(),
 		})
 		.strict(),
 ]);
@@ -832,6 +841,23 @@ export const configSchema = z
 				params: { public: true },
 			});
 		}
+		const rejectAcp = (path: string, ref: string | undefined): void => {
+			if (ref === undefined) return;
+			let provider: string;
+			try {
+				provider = splitModelRef(ref).provider;
+			} catch {
+				return;
+			}
+			if (cfg.providers[provider]?.kind === "acp") {
+				ctx.addIssue({
+					code: "custom",
+					path: path.split("."),
+					message: `provider "${provider}" is a subagent-only provider`,
+					params: { public: true },
+				});
+			}
+		};
 		for (const [path, ref] of [
 			["model", cfg.model],
 			["telegram.model", cfg.telegram.model],
@@ -854,6 +880,10 @@ export const configSchema = z
 				});
 				continue;
 			}
+			if (cfg.providers[provider]?.kind === "acp") {
+				rejectAcp(path, ref);
+				continue;
+			}
 			// A disabled channel keeps its saved pin for re-enable — the
 			// ref's syntax still validates, but the provider may be gone.
 			if (path === "telegram.model" && !cfg.telegram.enabled) continue;
@@ -866,6 +896,12 @@ export const configSchema = z
 				});
 			}
 		}
+		cfg.favorites.forEach((ref, i) => rejectAcp(`favorites.${i}`, ref));
+		cfg.pickerModels?.forEach((ref, i) => rejectAcp(`pickerModels.${i}`, ref));
+		cfg.customModels?.forEach((ref, i) => rejectAcp(`customModels.${i}`, ref));
+		rejectAcp("parked.reviewer.model", cfg.parked?.reviewer?.model);
+		rejectAcp("parked.vision.model", cfg.parked?.vision?.model);
+		rejectAcp("parked.image.model", cfg.parked?.image?.model);
 		// The image call POSTs to {baseUrl}/images/generations — only
 		// openai-compatible/responses carry one. A malformed ref was
 		// already reported above; don't re-throw here.

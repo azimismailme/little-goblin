@@ -10,6 +10,8 @@ import type { Tool, Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { isClaudeStep, quoteRoleMarkers } from "./agent/claude-code/mod.ts";
 import type { ClaudeEngine, ClaudeStep } from "./agent/claude-code/mod.ts";
+import { isAcpStep } from "./agent/acp/mod.ts";
+import type { AcpStep } from "./agent/acp/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
 import { chooseBoundary } from "./agent/compaction.ts";
 import type { CompactionOutcome, PrefixSummarizer } from "./agent/compaction.ts";
@@ -106,7 +108,7 @@ import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
 
-export type TurnStep = ModelStep | ClaudeStep;
+export type TurnStep = ModelStep | ClaudeStep | AcpStep;
 
 const LOOP_CHECK_EVERY = 16;
 const COMPACT_TAIL_TOKENS = 20_000;
@@ -1585,8 +1587,9 @@ export class Runtime {
 			contextWindow: step.contextWindow,
 			priorInputTokens: a.priorInputTokens,
 			filterRetryUsed: a.progress.filterRetryUsed,
-			maxRetries: isClaudeStep(step) ? undefined : step.maxRetries,
-			transientRetryDelayMs: isClaudeStep(step) ? undefined : step.transientRetryDelayMs,
+			maxRetries: isClaudeStep(step) || isAcpStep(step) ? undefined : step.maxRetries,
+			transientRetryDelayMs:
+				isClaudeStep(step) || isAcpStep(step) ? undefined : step.transientRetryDelayMs,
 			overflowRecoverable,
 			assertAuthority: a.assertAuthority,
 			holdsAuthority: a.holdsAuthority,
@@ -1706,9 +1709,11 @@ export class Runtime {
 			tools,
 			modalities: step.inputModalities,
 			carries: step.carries ?? (() => true),
-			keepProviderExecuted: !isClaudeStep(step) && step.keepProviderExecuted === true,
-			...(isClaudeStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
-			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
+			keepProviderExecuted:
+				!isClaudeStep(step) && !isAcpStep(step) && step.keepProviderExecuted === true,
+			...(isClaudeStep(step) || isAcpStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
+			...(isAcpStep(step) ? { quoteUser: true } : {}),
+			toolsInInput: !isClaudeStep(step) && !isAcpStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
 			rawToolResults: this.deps.store.rawToolResults(convId),
 			onSource: (kind, key, bytes) => {

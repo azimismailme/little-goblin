@@ -76,6 +76,16 @@ export interface AgentType {
 	sourceRealPath?: string;
 }
 
+export function subagentOnlyTypeNeedsTools(
+	type: Pick<AgentType, "name" | "model" | "tools">,
+	providerKind: (provider: string) => string | undefined,
+): string | null {
+	if (type.model === undefined || type.tools !== undefined) return null;
+	const { provider } = splitModelRef(type.model);
+	if (providerKind(provider) !== "acp") return null;
+	return `agent type "${type.name}" uses a subagent-only provider and must list its tools`;
+}
+
 // The built-in every spawn defaults to. An operator file with the same
 // name replaces it wholesale (design/agents.md → Agent types).
 export const GENERAL_AGENT_TYPE: AgentType = {

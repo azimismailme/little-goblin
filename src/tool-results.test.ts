@@ -265,7 +265,7 @@ describe("history saved by an earlier release", () => {
 });
 
 test("every tool that shapes its own result is in the result registry", async () => {
-	const interfaces = new Set(["tool.ts", "turn/ai-sdk-tools.ts", "agent/claude-code/tools.ts", "turn/prefix-summary.ts"]);
+	const interfaces = new Set(["tool.ts", "turn/ai-sdk-tools.ts", "agent/claude-code/tools.ts", "agent/tool-handlers.ts", "turn/prefix-summary.ts"]);
 	const registered: string[] = [];
 	const unregistered: string[] = [];
 	for await (const file of new Bun.Glob("**/*.ts").scan({ cwd: import.meta.dir })) {

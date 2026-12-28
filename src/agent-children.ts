@@ -13,7 +13,7 @@ import type { ThinkingLevel } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { composeTurnSinks } from "./app-media.ts";
-import { PUBLIC_CHILD_TYPE } from "./agent-types.ts";
+import { PUBLIC_CHILD_TYPE, subagentOnlyTypeNeedsTools } from "./agent-types.ts";
 import type { AgentType } from "./agent-types.ts";
 import { PUBLIC_TOOL_NAMES } from "./agent/tool-policy.ts";
 import type { Desktops } from "./desktops.ts";
@@ -157,6 +157,7 @@ export interface AgentChildrenDeps {
 	 * settlement. Late-bound like turn-tools' getter: absent = no pool. */
 	desktops?(): Desktops | null;
 	beforeLeaseRelease?: (childConversationId: string, desktop: string) => Promise<void>;
+	providerKind: (provider: string) => string | undefined;
 }
 
 export interface SpawnInput {
@@ -676,6 +677,8 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 
 	const engine: AgentChildren = {
 		async spawn(input) {
+			const toolsRefusal = subagentOnlyTypeNeedsTools(input.type, deps.providerKind);
+			if (toolsRefusal !== null) throw new Error(toolsRefusal);
 			const model = input.type.model ?? input.parent.model;
 			if (model === null) {
 				throw new Error(

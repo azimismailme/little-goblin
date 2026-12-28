@@ -806,6 +806,7 @@ describe("client serving", () => {
 				"openrouter",
 				"codex",
 				"claude-code",
+				"acp",
 			]);
 			expect(j.searchKinds).toEqual([
 				"brave",

@@ -213,6 +213,40 @@ describe("app config", () => {
 		}
 	});
 
+	test("config and favorites refuse an acp subagent model", async () => {
+		const { http, call, configRef, configWrites } = setup({ token: APP_TOKEN_NAME });
+		try {
+			configRef.current.providers["devin"] = {
+				kind: "acp",
+				agent: "devin",
+				command: "devin",
+			};
+			const favorite = await call("/api/app/favorites", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ ref: "devin/swe-2-1-medium", on: true }),
+			});
+			expect(favorite.status).toBe(422);
+			expect(((await favorite.json()) as { error: string }).error).toContain(
+				'provider "devin" is a subagent-only provider',
+			);
+			expect(configRef.current.favorites).toEqual([]);
+			const model = await call("/api/app/config", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model: "devin/swe-2-1-medium" }),
+			});
+			expect(model.status).toBe(422);
+			expect(((await model.json()) as { error: string }).error).toContain(
+				'provider "devin" is a subagent-only provider',
+			);
+			expect(configRef.current.model).toBe("zai/m");
+			expect(configWrites.count).toBe(0);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("the config view reports picker curation; absent stays null, a list survives", async () => {
 		const { http, call, home } = setup({ token: APP_TOKEN_NAME });
 		try {

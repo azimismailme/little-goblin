@@ -11,7 +11,7 @@ import type { CacheObservation } from "../cache-observation.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { conversationWorkdir } from "../conversation-workdir.ts";
-import { agentChildSystemPrompt, agentTypeUncapped, publicChildSystemPrompt } from "../agent-types.ts";
+import { agentChildSystemPrompt, agentTypeUncapped, loadAgentTypes, publicChildSystemPrompt } from "../agent-types.ts";
 import { paths } from "../home-layout.ts";
 import type { NoteStore } from "../notes.ts";
 import { codexContextWindow } from "./codex/models.ts";
@@ -19,6 +19,7 @@ import { contextLimit, contextLimitDetailed, inputModalities } from "./models-de
 import { modelCallMaxRetries } from "./onemin.ts";
 import { systemPromptFor } from "./prompt.ts";
 import type { SourceStore } from "../sources.ts";
+import type { Tools } from "../tool.ts";
 import { fenceTools } from "../turn/tool-fence.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
 import { thinkingOptions } from "./thinking.ts";
@@ -28,6 +29,7 @@ import { toToolSet } from "../turn/ai-sdk-tools.ts";
 import { commandToolNames, toolNames } from "./tools/mod.ts";
 import { log } from "../log.ts";
 import type { ClaudeEngine } from "./claude-code/mod.ts";
+import type { AcpEngine, AcpStep } from "./acp/mod.ts";
 import type { MediaPosition } from "./attachments.ts";
 import type { PrefixStep } from "../turn/prefix-summary.ts";
 import { makePrefixFlush } from "../turn/prefix-summary.ts";
@@ -55,6 +57,7 @@ export interface StepBuilderDeps {
 	// Present iff a claude-code provider is configured (index.ts binds
 	// it unconditionally; tests may omit it). Builds ClaudeStep turns.
 	claudeEngine?: ClaudeEngine | undefined;
+	acpEngine?: AcpEngine | undefined;
 }
 
 function capturedModel(conv: Conversation): string {
@@ -141,6 +144,31 @@ export function makeStepBuilder(
 			...(maxRetries !== undefined ? { maxRetries } : {}),
 		};
 	};
+	const assertAcpChild = (conv: Conversation, modelRef: string): void => {
+		if (
+			conv.agentType === null ||
+			conv.parentId === null ||
+			sources.accessOf(conv.id).kind === "public"
+		) {
+			throw new Error(
+				`conversation ${conv.id} uses acp model ${modelRef}, which is only allowed for a private subagent child`,
+			);
+		}
+	};
+	const assertAcpToolsListed = (conv: Conversation, modelRef: string, tools: Tools): void => {
+		const listed = loadAgentTypes(paths.agentTypes()).get(conv.agentType ?? "")?.tools;
+		if (listed === undefined) {
+			throw new Error(
+				`conversation ${conv.id} uses acp model ${modelRef}, but agent type "${conv.agentType}" does not list its tools`,
+			);
+		}
+		const unlisted = Object.keys(tools).filter((name) => !listed.includes(name));
+		if (unlisted.length > 0) {
+			throw new Error(
+				`conversation ${conv.id} uses acp model ${modelRef}, but agent type "${conv.agentType}" does not list ${unlisted.join(", ")}`,
+			);
+		}
+	};
 	const summarizeOn = async (
 		conv: Conversation,
 		modelRef: string,
@@ -163,6 +191,21 @@ export function makeStepBuilder(
 			return deps.claudeEngine.compact({
 				modelId,
 				auth: p.auth ?? "claude-code",
+				system,
+				prompt,
+				signal,
+			});
+		}
+		if (p?.kind === "acp") {
+			assertAcpChild(conv, modelRef);
+			if (deps.acpEngine === undefined) {
+				throw new Error(
+					`compaction for ${conv.id} uses acp model ${modelRef} but no acp engine is bound`,
+				);
+			}
+			return deps.acpEngine.compact({
+				modelId,
+				provider: p,
 				system,
 				prompt,
 				signal,
@@ -247,6 +290,33 @@ export function makeStepBuilder(
 				thinking: level,
 				prompt: prompt.sources.join("+"),
 			});
+			if (p?.kind === "acp") {
+				assertAcpChild(conv, modelRef);
+				assertAcpToolsListed(conv, modelRef, tools);
+				if (deps.acpEngine === undefined) {
+					throw new Error(
+						`conversation ${conv.id} uses acp model ${modelRef} but no acp engine is bound`,
+					);
+				}
+				const [modalities, contextWindow] = await Promise.all([
+					inputModalities(provider, modelId),
+					contextWindowFor(),
+				]);
+				const acpStep: AcpStep = {
+					engine: "acp",
+					label: modelRef,
+					modelId,
+					agent: p.agent,
+					command: p.command,
+					...(p.credentials !== undefined ? { credentials: p.credentials } : {}),
+					system: prompt.text,
+					inputModalities: modalities,
+					carries: () => false,
+					...(contextWindow !== null ? { contextWindow } : {}),
+					...(uncapped ? { uncapped } : {}),
+				};
+				return acpStep;
+			}
 			// The subscription lane: no resolveModel (the child CLI owns the
 			// API surface); the auth record rides the step and the engine
 			// resolves it into the child env only.
@@ -307,7 +377,7 @@ export function makeStepBuilder(
 				const cfg = configRef.current;
 				const { provider } = splitModelRef(modelRef);
 				const p = cfg.providers[provider];
-				if (p?.kind === "claude-code") return null;
+				if (p?.kind === "claude-code" || p?.kind === "acp") return null;
 				const snapshot = store.promptSnapshot(conv.id);
 				if (snapshot === null) return null;
 				const lane = await apiLane(conv, modelRef);
@@ -400,7 +470,9 @@ export function makeStepBuilder(
 							? "memory excluded"
 							: cfg.providers[splitModelRef(modelRef).provider]?.kind === "claude-code"
 								? "claude-code engine has no tools on the compaction lane"
-								: null;
+								: cfg.providers[splitModelRef(modelRef).provider]?.kind === "acp"
+									? "acp engine has no tools on the compaction lane"
+									: null;
 				if (skip !== null) {
 					log.debug("compaction flush skipped", { conversation: conv.id, why: skip });
 					return null;
