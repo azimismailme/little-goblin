@@ -14,6 +14,7 @@ import {
 	ProviderContentFilterError,
 } from "./provider-errors.ts";
 import { fromSdkError } from "./sdk-errors.ts";
+import { openSilenceLimit, SilentModelError } from "./model-silence.ts";
 
 // Errors that reached the wire as provider stream error parts — the one
 // surface streamText's onError-retry machinery can re-dispatch (a
@@ -124,7 +125,7 @@ export function filterErrorStream(model: LanguageModel, conversation: string): L
 								}
 							} catch (error) {
 								if (cancelled) return;
-								if (!isContentFilter(fromSdkError(error))) {
+								if (!(error instanceof SilentModelError) && !isContentFilter(fromSdkError(error))) {
 									// A mid-stream drop the lane reports as a reader
 									// throw (openai-compatible, #488) joins the
 									// error-part path so streamText's step retry sees
@@ -202,4 +203,66 @@ function isToolPart(part: LanguageModelV4StreamPart): boolean {
 		part.type === "tool-result" ||
 		part.type === "tool-approval-request"
 	);
+}
+
+export function limitModelSilence(
+	model: LanguageModel,
+	conversation: string,
+	limitMs?: number,
+): LanguageModel {
+	if (typeof model === "string") return model;
+	const silence = openSilenceLimit(limitMs);
+	return wrapLanguageModel({
+		model,
+		middleware: {
+			wrapStream: async ({ model: inner, params }) => {
+				const stop = new AbortController();
+				const wait = async <T>(pending: PromiseLike<T>): Promise<T> => {
+					try {
+						return await silence.wait(pending);
+					} catch (error) {
+						if (error instanceof SilentModelError) {
+							log.warn("model went silent — stopping the call", error, {
+								conversation,
+								model: `${inner.provider}/${inner.modelId}`,
+							});
+							stop.abort(error);
+						}
+						throw error;
+					}
+				};
+				const result = await wait(
+					inner.doStream({
+						...params,
+						includeRawChunks: true,
+						abortSignal:
+							params.abortSignal === undefined
+								? stop.signal
+								: AbortSignal.any([params.abortSignal, stop.signal]),
+					}),
+				);
+				const reader = result.stream.getReader();
+				return {
+					...result,
+					stream: new ReadableStream<LanguageModelV4StreamPart>({
+						async pull(controller) {
+							for (;;) {
+								const { done, value } = await wait(reader.read());
+								if (done) {
+									silence.heard();
+									controller.close();
+									return;
+								}
+								if (value.type !== "error" && value.type !== "stream-start") silence.heard();
+								if (value.type === "raw" && params.includeRawChunks !== true) continue;
+								controller.enqueue(value);
+								return;
+							}
+						},
+						cancel: (reason: unknown) => reader.cancel(reason),
+					}),
+				};
+			},
+		},
+	});
 }
