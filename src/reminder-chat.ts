@@ -1,6 +1,7 @@
 import { noticeMessage } from "./app-approvals.ts";
 import type { Config } from "./config-schema.ts";
 import type { ConversationStore } from "./conversation.ts";
+import { channelOf } from "./conversation-address.ts";
 import { mainChatId } from "./program-alert-delivery.ts";
 import { programRunHomeChat } from "./program-alerts.ts";
 import type { ReminderDelivery } from "./reminders.ts";
@@ -37,4 +38,9 @@ export function reminderDelivery(
 			if (outsideOrigins !== null) deps.sources.markConversation(id, ["reminder", ...outsideOrigins]);
 		},
 	};
+}
+
+export function watchNoticeChat(deps: ReminderChatDeps, conversationId: string): string {
+	const chat = reminderChat(deps, conversationId);
+	return chat !== null && channelOf(chat) === "app" ? chat : mainChatId(deps.store, deps.config());
 }

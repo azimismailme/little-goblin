@@ -224,6 +224,13 @@ Tools And Connectors). Behavior lives in `src/agent/tools/watch.ts`,
   and repeating reminders do not count and do not reset it; handovers have
   their own limit; an operator's own action (a desktop handed back, a
   submitted secret, a stopped delegation) always wakes the chat.
+- A pull request or thread watch that cannot look tells the operator once
+  per outage, when it has failed for 10 minutes (decided by the operator,
+  2026-12-27, #1370). Watches of one chat share the notice. One good look
+  ends the outage. The notice goes to the watch's app chat, or to the main
+  chat when the watch belongs to Telegram, and does not ring. The clock
+  lives in memory, so a restart starts it again, as in
+  [mail](mail.md) (#1171).
 - Goblin acts on T3 Code through the `t3` CLI in its shell, not through a
   tool. `src/t3.ts` exists only so the observer can read threads.
 - Responsibilities, the work feed and reminder pushes were removed for

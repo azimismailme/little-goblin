@@ -6,7 +6,7 @@ import { log } from "./log.ts";
 import { makeWatches } from "./watches.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
-import { reminderChat } from "./reminder-chat.ts";
+import { reminderChat, watchNoticeChat } from "./reminder-chat.ts";
 import type { PrSnapshot } from "./watches.ts";
 import type { T3ShowResult } from "./t3.ts";
 import { BoundaryError } from "./boundary-error.ts";
@@ -43,6 +43,8 @@ describe("watch observer", () => {
 			const at = "2027-01-01T03:00:00.000Z";
 			f.watches.add({ conversationId: f.conv.id, target: { kind: "time", at }, reason: "call", baseline: { at } });
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches,
 				wakes: f.wakes,
@@ -73,6 +75,8 @@ describe("watch observer", () => {
 			f.store.db.run("UPDATE watches SET target_json = '{' WHERE id = ?", [badTarget.id]);
 			f.store.db.run("UPDATE watches SET baseline_json = '[]' WHERE id = ?", [badBaseline.id]);
 			await makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches,
 				wakes: f.wakes,
@@ -103,6 +107,8 @@ describe("watch observer", () => {
 			let current = show("running", "new", 2);
 			let pumps = 0;
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches,
 				wakes: f.wakes,
@@ -143,6 +149,8 @@ describe("watch observer", () => {
 				});
 				const github = makeGitHub(async () => ({ code: 1, stdout: "", stderr }));
 				const observer = makeWatchObserver({
+					noticeChat: (id) => id,
+					notice: () => {},
 					chatFor: (id) => id,
 					watches: f.watches, wakes: f.wakes, pump() {},
 					showThread: async () => null,
@@ -168,6 +176,8 @@ describe("watch observer", () => {
 				baseline: { state: "OPEN", headSha: "old", checks: [] },
 			});
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches, wakes: f.wakes, pump() {},
 				showThread: async () => null,
@@ -195,6 +205,8 @@ describe("watch observer", () => {
 				},
 			});
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches, wakes: f.wakes, pump() {},
 				showThread: async () => null,
@@ -229,6 +241,8 @@ describe("watch observer", () => {
 					},
 				});
 				const observer = makeWatchObserver({
+					noticeChat: (id) => id,
+					notice: () => {},
 					chatFor: (id) => id,
 					watches: f.watches, wakes: f.wakes, pump() {},
 					showThread: async () => null,
@@ -258,6 +272,8 @@ describe("watch observer", () => {
 						: { state: "OPEN", headSha: "old", checks: [] },
 				});
 				const observer = makeWatchObserver({
+					noticeChat: (id) => id,
+					notice: () => {},
 					chatFor: (id) => id,
 					watches: f.watches, wakes: f.wakes, pump() {},
 					showThread: async (thread) => {
@@ -275,6 +291,138 @@ describe("watch observer", () => {
 		}
 	});
 
+	const START = Date.parse("2026-11-21T00:00:00.000Z");
+	const minute = (n: number) => new Date(START + n * 60_000);
+	function outageRig(f: ReturnType<typeof setup>) {
+		const state = {
+			at: 0,
+			down: true,
+			noticeFails: false,
+			notices: [] as { chat: string; text: string }[],
+		};
+		const observer = makeWatchObserver({
+			noticeChat: (id) => id,
+			notice: (chat, text) => {
+				if (state.noticeFails) throw new Error("disk full");
+				state.notices.push({ chat, text });
+			},
+			chatFor: (id) => id,
+			watches: f.watches, wakes: f.wakes, pump() {},
+			showThread: async () => {
+				if (state.down) throw new BoundaryError("t3", "transient", "offline");
+				return show("idle", null, 0);
+			},
+			readPr: async () => {
+				if (state.down) throw new BoundaryError("gh", "transient", "offline");
+				return { state: "OPEN", headSha: "old", checks: [] };
+			},
+			now: () => minute(state.at),
+		});
+		const run = async (from: number, to: number) => {
+			for (state.at = from; state.at <= to; state.at++) await observer.observe();
+		};
+		const add = (kind: "pr" | "thread", conversationId = f.conv.id) => f.watches.add({
+			conversationId,
+			reason: "tell me",
+			target: kind === "pr" ? { kind, repository: "owner/repo", number: 7 } : { kind, thread: "thread-1" },
+			baseline: kind === "pr"
+				? { state: "OPEN", headSha: "old", checks: [] }
+				: { status: "idle", latestRunId: null, itemCount: 0 },
+		});
+		return { state, run, add };
+	}
+
+	test.each([["pr", "PR owner/repo#7", "`gh`"], ["thread", "thread-1", "`t3`"]] as const)(
+		"a %s watch that cannot look tells once after 10 minutes, and again only for a new outage",
+		async (kind, name, command) => {
+			const f = setup();
+			try {
+				const r = outageRig(f);
+				const row = r.add(kind);
+				await r.run(0, 9);
+				expect(r.state.notices).toEqual([]);
+				await r.run(10, 40);
+				expect(r.state.notices).toHaveLength(1);
+				expect(r.state.notices[0]!.chat).toBe(f.conv.id);
+				expect(r.state.notices[0]!.text).toContain(name);
+				expect(r.state.notices[0]!.text).toContain(command);
+				expect(r.state.notices[0]!.text).not.toContain("offline");
+				expect(f.watches.get(row.id)?.state).toBe("active");
+				r.state.down = false;
+				await r.run(41, 41);
+				r.state.down = true;
+				await r.run(42, 51);
+				expect(r.state.notices).toHaveLength(1);
+				await r.run(52, 60);
+				expect(r.state.notices).toHaveLength(2);
+			} finally { f.store.close(); }
+		},
+	);
+
+	test("short failures with a good look between them never tell", async () => {
+		const f = setup();
+		try {
+			const r = outageRig(f);
+			r.add("pr");
+			for (let start = 0; start < 60; start += 10) {
+				r.state.down = true;
+				await r.run(start, start + 8);
+				r.state.down = false;
+				await r.run(start + 9, start + 9);
+			}
+			expect(r.state.notices).toEqual([]);
+		} finally { f.store.close(); }
+	});
+
+	test("watches of one chat share a notice; a cancelled watch is left out", async () => {
+		const f = setup();
+		try {
+			const other = f.store.resolve({ kind: "dm", chatId: 21 }, "/tmp");
+			const r = outageRig(f);
+			r.add("pr");
+			r.add("thread");
+			r.add("thread", other.id);
+			const gone = r.add("pr");
+			await r.run(0, 5);
+			expect(f.watches.cancel(gone.id, f.conv.id)).toBe(true);
+			await r.run(6, 30);
+			expect(r.state.notices.map(({ chat }) => chat)).toEqual([f.conv.id, other.id]);
+			expect(r.state.notices[0]!.text).toContain("PR owner/repo#7");
+			expect(r.state.notices[0]!.text).toContain("thread-1");
+			expect(r.state.notices[0]!.text).not.toContain(`watch #${gone.id})`);
+		} finally { f.store.close(); }
+	});
+
+	test("a notice that could not be written is tried again on the next look", async () => {
+		const f = setup();
+		const errors = spyOn(log, "error").mockImplementation(() => {});
+		try {
+			const r = outageRig(f);
+			r.add("pr");
+			r.state.noticeFails = true;
+			await r.run(0, 12);
+			expect(r.state.notices).toEqual([]);
+			r.state.noticeFails = false;
+			await r.run(13, 20);
+			expect(r.state.notices).toHaveLength(1);
+		} finally {
+			errors.mockRestore();
+			f.store.close();
+		}
+	});
+
+	test("an outage notice goes to the watch's app chat, and to the main chat for a Telegram watch", () => {
+		const f = setup();
+		try {
+			const config = { model: "openrouter/test", thinking: "medium" } as unknown as Config;
+			const main = f.store.rollApp(config);
+			const app = f.store.resolve(appAddress("side"), "/tmp");
+			const deps = { store: f.store, config: () => config };
+			expect(watchNoticeChat(deps, app.id)).toBe(app.id);
+			expect(watchNoticeChat(deps, f.conv.id)).toBe(main.id);
+		} finally { f.store.close(); }
+	});
+
 	test("check names cannot close the observation fence", async () => {
 		const f = setup();
 		try {
@@ -285,6 +433,8 @@ describe("watch observer", () => {
 				baseline: { state: "OPEN", headSha: "old", checks: [] },
 			});
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches, wakes: f.wakes, pump() {},
 				showThread: async () => null,
@@ -317,6 +467,8 @@ describe("watch observer", () => {
 			let pumps = 0;
 			let currentNow = new Date("2026-11-20T23:59:59.999Z");
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches,
 				wakes: f.wakes,
@@ -355,6 +507,8 @@ describe("watch observer", () => {
 			});
 			store.setMeta(side.id, { archived: true });
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				watches,
 				wakes,
 				pump() {},
@@ -383,6 +537,8 @@ describe("watch observer", () => {
 			const reads: string[] = [];
 			let pumps = 0;
 			const observer = makeWatchObserver({
+				noticeChat: (id) => id,
+				notice: () => {},
 				chatFor: (id) => id,
 				watches: f.watches,
 				wakes: f.wakes,
