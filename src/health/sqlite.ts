@@ -78,6 +78,7 @@ export function expectedTables(config: Config | undefined): string[] {
 		"project_retirements",
 		"prompt_snapshots",
 		"public_grants",
+		"raw_tool_results",
 		"repeating_reminders",
 		"reply_ratings",
 		"smtp_outbox",

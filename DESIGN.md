@@ -98,7 +98,13 @@ responses, zai) resend the full list too, but they declare the list frozen
 when the chat's prompt snapshot was born: settings edits, agent-type
 edits and release changes do not reach an open chat until compaction or
 reset rebuilds the snapshot, and a tool turned off since then refuses
-when called (operator, 2026-12-15, #1137). Hosted web_search is
+when called (operator, 2026-12-15, #1137). On every route, old results of a
+tool that is turned off keep the text or image the model first got
+([`tool-results.ts`](src/tool-results.ts)); chats that already sent them raw
+before this change keep them raw. The upgrade reads that from the last turn's
+tool list, else the tool changes stored on the replies (a branch copies them),
+else the captured context window. With none of these, results count as sent
+with the tool on, so a chat whose tool was off gets one rewrite. Hosted web_search is
 unmounted (#1107), so no hosted setting rewrites the head.
 
 ## Config
