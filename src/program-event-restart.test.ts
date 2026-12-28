@@ -217,6 +217,38 @@ test("a Telegram event waits for Telegram after the restart", async () => {
 	for (const p of [before, after]) p.store.close();
 });
 
+test("a waiting Telegram event runs after a message that came later, and the prompt sent for that message stays", async () => {
+	const { dbPath } = setup();
+	const before = boot(dbPath);
+	const topic = before.store.resolve({ kind: "topic", chatId: -100, threadId: 7 }, paths.workspace());
+	const sink = () => new HeadlessSink();
+	before.delivery.wakeDeps.delivery = sink;
+	const release = await busy(before, topic);
+	await fire(before, program(before, { chatId: -100, threadId: 7 }), "mail");
+	await end(before, release);
+
+	const after = boot(dbPath, "hello back");
+	const stop = after.delivery.dispatcher.start();
+	after.runtime.submit(topic, userMessage([{ type: "text", text: "operator hello" }]), new HeadlessSink());
+	await waitUntil(() => after.model.calls() === 1 && !after.runtime.busy(topic.id), "the operator's turn ran");
+	after.model.script({ kind: "reply", parts: [{ type: "text", text: "sorted" }] });
+	after.delivery.wakeDeps.delivery = sink;
+	after.delivery.dispatcher.pump();
+	await waitUntil(() => after.model.calls() === 2 && !after.runtime.busy(topic.id), "the event ran");
+	after.delivery.dispatcher.pump();
+	expect(after.fires(topic.id)).toHaveLength(1);
+	expect(after.states()).toEqual(["settled"]);
+	const [hello = "", event = ""] = after.model.requests();
+	expect(hello).not.toContain("[program: ");
+	expect(event.indexOf("operator hello")).toBeGreaterThan(-1);
+	expect(event.indexOf("[program: ")).toBeGreaterThan(event.indexOf("hello back"));
+	const order = after.store.history(topic.id).map((m) => JSON.stringify(m.parts));
+	expect(order.findIndex((t) => t.includes("sorted"))).toBe(order.findIndex((t) => t.includes("[program: ")) + 1);
+	stop();
+	await end(after, () => {});
+	for (const p of [before, after]) p.store.close();
+});
+
 test.each(["stays on", "is paused"] as const)("a waiting event stays out of another event's turn unless it joins it, when its program %s", async (state) => {
 	const { dbPath } = setup();
 	const before = boot(dbPath);

@@ -176,8 +176,8 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 
 	// The durable row when it exists: it carries the arrival stamp, and a
 	// steered trigger must render the bytes later requests replay.
-	function triggerOf(rec: WakeRecord): Message {
-		const stored = store.history(rec.conversationId).find((m) => m.id === rec.messageId);
+	function triggerOf(rec: WakeRecord, entries: readonly { seq: number; message: Message }[]): Message {
+		const stored = entries.find((e) => e.seq === rec.historySeq)?.message;
 		if (stored !== undefined) return stored;
 		return {
 			id: rec.messageId,
@@ -189,7 +189,8 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 
 	// The submit half — claimed wakes only: the trigger is already
 	// durable history, so admission is submitPersisted, never submit.
-	function submit(rec: WakeRecord): void {
+	function submit(claimed: WakeRecord): void {
+		let rec = claimed;
 		if (unlinked.has(rec.wakeId)) {
 			log.warn("wake submit fenced — ownership link never persisted", {
 				wake: rec.wakeId,
@@ -225,7 +226,8 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			});
 			return;
 		}
-		if (withdrawnInputSeqs(store.historyDetail(conv.id)).has(rec.historySeq)) {
+		const entries = store.historyDetail(conv.id);
+		if (withdrawnInputSeqs(entries).has(rec.historySeq)) {
 			closeUnlinked(rec.wakeId, "withdrawn before its turn started");
 			return;
 		}
@@ -236,8 +238,14 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			});
 			return;
 		}
+		const own = rec.historySeq;
+		const waiting = new Set(wakes.waitingSeqs(conv.id));
+		if (entries.some((e) => e.seq > own && e.message.role === "user" && !waiting.has(e.seq))) {
+			rec = wakes.moveToEnd(rec.wakeId);
+		}
+		if (rec.historySeq === null) return;
 		if (rec.kind !== "task-secret" && rec.kind !== "program") runtime.markOutside(conv.id, ["wake"]);
-		const trigger = triggerOf(rec);
+		const trigger = triggerOf(claimed, entries);
 		const admitted = runtime.submitPersisted(
 			conv,
 			trigger,

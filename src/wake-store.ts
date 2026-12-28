@@ -129,6 +129,7 @@ export interface WakeStore {
 	record(input: DevelopmentInput, options?: { separate: true; messageId?: string }): { eventId: number; wakeId: number; created: boolean };
 	recordAppended(input: DevelopmentInput, messageId: string, append: () => void): WakeRecord | null;
 	waitingSeqs(conversationId: string): number[];
+	moveToEnd(wakeId: number): WakeRecord;
 	get(wakeId: number): WakeRecord | null;
 	/** Pending wakes, oldest first (optionally one conversation's). */
 	pending(conversationId?: string): WakeRecord[];
@@ -288,6 +289,12 @@ export function openWakeStore(db: Database): WakeStore {
 		 WHERE w.conversation_id = ? AND w.state = 'claimed' AND w.run_id IS NULL
 			AND w.history_seq IS NOT NULL AND w.claim_epoch = c.epoch`,
 	);
+	const qEndSeq = db.query<{ seq: number }, [string]>(
+		`SELECT MAX(seq_highwater, COALESCE((SELECT MAX(seq) FROM events WHERE conversation_id = ?1), 0)) + 1 AS seq
+		 FROM conversations WHERE id = ?1`,
+	);
+	const qMoveInput = db.query<null, [number, string, number]>("UPDATE events SET seq = ? WHERE conversation_id = ? AND seq = ?");
+	const qMoveClaim = db.query<null, [number, number]>("UPDATE wake_deliveries SET history_seq = ? WHERE wake_id = ?");
 	const qPending = db.query<WakeRow, [string]>(
 		"SELECT * FROM wake_deliveries WHERE state = 'pending' AND conversation_id = ? ORDER BY wake_id",
 	);
@@ -486,6 +493,27 @@ export function openWakeStore(db: Database): WakeStore {
 
 		waitingSeqs(conversationId) {
 			return qWaitingSeqs.all(conversationId).map((row) => row.history_seq);
+		},
+
+		moveToEnd(wakeId) {
+			return db.transaction(() => {
+				const rec = requireWake(wakeId);
+				const end = qEndSeq.get(rec.conversationId)?.seq;
+				if (rec.state !== "claimed" || rec.runId !== null || rec.historySeq === null || end === undefined) {
+					throw new Error(`wake ${wakeId} cannot move its trigger from state ${rec.state}`);
+				}
+				if (qMoveInput.run(end, rec.conversationId, rec.historySeq).changes === 0) {
+					throw new Error(`wake ${wakeId} has no trigger at seq ${rec.historySeq}`);
+				}
+				qMoveClaim.run(end, wakeId);
+				log.info("wake trigger moved behind later messages", {
+					wake: wakeId,
+					conversation: rec.conversationId,
+					from: rec.historySeq,
+					to: end,
+				});
+				return requireWake(wakeId);
+			}).immediate();
 		},
 
 		commit(wakeId, append) {

@@ -184,7 +184,9 @@ the restart. The event and its chat message are stored together as a durable
 wake, so a restart neither loses it nor runs it twice. An event whose turn had
 started is an interrupted turn and does not run again. A stopped event stays
 stopped, and a paused or deleted program's event gets its "Not run" line. A
-Telegram event waits until Telegram is attached.
+Telegram event waits until Telegram is attached. If the chat went on in the
+meantime, the event's message moves to the end of the chat when it runs, so
+the prompt already sent does not change.
 
 **Task reports** belong to the scheduled inputs admitted to the current
 turn. Each can report once while its program remains enabled. A completed
