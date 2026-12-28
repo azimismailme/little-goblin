@@ -1,3 +1,4 @@
+import { makeAsks } from "./asks.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { wireDelivery } from "./boot/delivery.ts";
@@ -36,6 +37,7 @@ function boot(dbPath: string, answer?: string) {
 		configRef: { current: { operators: [], telegram: {} } } as never,
 		auth: {} as never,
 		push: { notifyDone: async () => false } as never,
+		asks: makeAsks(store.db, () => new Date()),
 		gate: null,
 	});
 	runtime.mount({ makeTools: () => ({}), runOwnership: delivery.dispatcher.hooks });

@@ -232,6 +232,10 @@ export function SettledActionApprovalCard({ token, id, working }: { token: strin
 	return <ActionApprovalCard token={token} request={request} onSettled={setRequest} />;
 }
 
+function stoppable(state: AppActionRequest["state"]): boolean {
+	return state === "approved" || state === "running";
+}
+
 export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	token: string | null;
 	request: AppActionRequest;
@@ -244,7 +248,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	const [artifact, setArtifact] = useState(() =>
 		request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null,
 	);
-	const [running, setRunning] = useState(request.state === "running");
+	const [running, setRunning] = useState(stoppable(request.state));
 	const [stopping, setStopping] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const cardRef = useRef<HTMLElement | null>(null);
@@ -292,9 +296,9 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	}, [settled]);
 	useEffect(() => {
 		if ((outcome !== "approved" && outcome !== "running") || request.state === "pending" || request.state === outcome) return;
-		if (running && request.state !== "running" && cardRef.current?.contains(document.activeElement) === true) cardRef.current.focus();
+		if (running && !stoppable(request.state) && cardRef.current?.contains(document.activeElement) === true) cardRef.current.focus();
 		setOutcome(request.state);
-		setRunning(request.state === "running");
+		setRunning(stoppable(request.state));
 		setArtifact(request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null);
 	}, [request, outcome, running]);
 	const decide = async (action: "approve" | "decline") => {

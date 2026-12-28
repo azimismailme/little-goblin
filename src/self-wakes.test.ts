@@ -80,6 +80,8 @@ function rig(address: ConversationAddress = appAddress("loop"), path = tmpDb()) 
 		readPr: () => Promise.reject(new Error("unused")),
 		now: () => new Date(now),
 		chatFor: (id) => id,
+		noticeChat: (id) => id,
+		notice: () => {},
 	});
 	let open = true;
 	const close = () => {
