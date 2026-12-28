@@ -6,7 +6,7 @@ import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppBotProposal, AppMailDraft, AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
-import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
+import { ActionApprovalCard, ApprovalCard, SettledActionApprovalCard, ApprovalsPanel, BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
 import { ts } from "./opsShared.tsx";
 import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
@@ -575,6 +575,37 @@ test("a card opened while its action runs also offers Stop", async () => {
 	await act(async () => cardButton("Stop")?.click());
 	expect(container.querySelector("h3")?.textContent).toContain("stopped");
 	expect(cardButton("Stop")).toBeUndefined();
+});
+
+test("a card opened while its action runs follows it to its end, also after a failed read", async () => {
+	const answers: (() => Response)[] = [
+		() => Response.json({ ...ACTION, state: "approved" }),
+		() => Response.json({ ...ACTION, state: "running" }),
+		() => Response.json({ error: "busy" }, { status: 503 }),
+		() => Response.json({ ...ACTION, state: "failed", outcome: "no such file" }),
+	];
+	let reads = 0;
+	globalThis.fetch = Object.assign(
+		async () => (answers[reads++] ?? answers.at(-1)!)(),
+		{ preconnect: realFetch.preconnect },
+	);
+	const title = () => container.querySelector("h3")?.textContent;
+	const nextRead = (n: number) => act(async () => {
+		while (reads < n) await Bun.sleep(1);
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(<SettledActionApprovalCard token={null} id={ACTION.id} followMs={20} />));
+	expect(title()).toContain("approved");
+	await nextRead(2);
+	expect(title()).toContain("running");
+	expect(cardButton("Stop")).toBeDefined();
+	await nextRead(3);
+	expect(cardButton("Stop")).toBeDefined();
+	await nextRead(4);
+	expect(title()).toContain("failed");
+	expect(cardButton("Stop")).toBeUndefined();
+	await act(async () => Bun.sleep(60));
+	expect(reads).toBe(4);
 });
 
 test("a public lookup card with a hidden character shows only the alert and Decline", async () => {

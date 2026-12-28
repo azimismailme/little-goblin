@@ -199,7 +199,9 @@ function SettledApprovalCard({
 	);
 }
 
-function SettledActionApprovalCard({ token, id }: { token: string | null; id: number }) {
+const FOLLOW_ACTION_MS = 2000;
+
+export function SettledActionApprovalCard({ token, id, followMs = FOLLOW_ACTION_MS }: { token: string | null; id: number; followMs?: number }) {
 	const [request, setRequest] = useState<AppActionRequest | null | undefined>(undefined);
 	const [failure, setFailure] = useState<string | null>(null);
 	const [attempt, setAttempt] = useState(0);
@@ -215,6 +217,23 @@ function SettledActionApprovalCard({ token, id }: { token: string | null; id: nu
 			});
 		return () => { live = false; };
 	}, [id, token, attempt]);
+	const unfinished = request?.state === "approved" || request?.state === "running";
+	useEffect(() => {
+		if (!unfinished) return;
+		let live = true;
+		let timer: ReturnType<typeof setTimeout>;
+		const follow = async () => {
+			const next = await getActionApproval(token, id).catch(() => undefined);
+			if (!live) return;
+			if (next !== undefined) setRequest(next);
+			timer = setTimeout(() => void follow(), followMs);
+		};
+		timer = setTimeout(() => void follow(), followMs);
+		return () => {
+			live = false;
+			clearTimeout(timer);
+		};
+	}, [unfinished, id, token, followMs]);
 	if (failure !== null)
 		return (
 			<div className="approval-card error">
@@ -226,7 +245,7 @@ function SettledActionApprovalCard({ token, id }: { token: string | null; id: nu
 		);
 	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
 	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
-	return <ActionApprovalCard token={token} request={request} />;
+	return <ActionApprovalCard key={request.state} token={token} request={request} />;
 }
 
 export function ActionApprovalCard({ token, request, onDone, onSettled }: {
