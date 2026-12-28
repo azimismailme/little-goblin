@@ -22,6 +22,10 @@ the [Goblin panel](../GLOSSARY.md).
 - Operator, 2026-11-22 (#845): posts stay mixed by time with finished
   work in the Activity tab, with no pinned section. Activity gets a
   "See all" so older rows can be reached (#892).
+- Operator, 2026-12-28 (#1386): a post has a short title that Goblin
+  writes, so the panel can show short rows. Posts from before show their
+  first lines. Rejected: only cutting the text after two lines, because
+  rows then start with the shorthand of Goblin's notes.
 - Operator, 2026-11-22 (#845): the other picks of #884 stand. Plain
   text up to 500 characters, no read state or dismiss, keep the newest
   500, posts outlive their chat, and no edit, remove or list verbs until
@@ -29,12 +33,14 @@ the [Goblin panel](../GLOSSARY.md).
 
 ## Shape
 
-- **Tool.** `post {text}`. Plain text, 1–500 characters after trimming.
-  It returns `{id, createdAt}`. Blank or overlong text fails
-  validation. There is no edit, remove or list.
+- **Tool.** `post {title?, text}`. Plain text, 1–500 characters after
+  trimming; the title is 1–60. It returns `{id, createdAt}`. Blank or
+  overlong values fail validation. There is no edit, remove or list. The
+  title is optional because a chat that began before this keeps the old
+  declaration ([cache stability](../DESIGN.md#cache-stability)).
 - **Storage.** The `posts` table in the conversation database
-  ([`posts.ts`](../src/posts.ts)): id, source conversation id, text and
-  time. Each insert keeps only the newest 500 posts, in the same
+  ([`posts.ts`](../src/posts.ts)): id, source conversation id, title,
+  text and time. Each insert keeps only the newest 500 posts, in the same
   transaction. The table has no foreign key: a post outlives its chat.
   `post added` logs the id, conversation and length.
 - **Binding.** The tool is bound per turn to the running conversation,

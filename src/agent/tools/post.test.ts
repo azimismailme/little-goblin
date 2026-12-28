@@ -14,7 +14,7 @@ test("post stores trimmed text under the calling conversation", async () => {
 	const { posts, run } = rig();
 	expect(await run({ text: "  Disk is 91% full.\n" })).toEqual({ id: 1, createdAt: localTime("2026-11-22T08:00:00.000Z") });
 	expect(posts.recent(5)).toEqual([
-		{ id: 1, conversationId: "app/nightly", text: "Disk is 91% full.", createdAt: "2026-11-22T08:00:00.000Z" },
+		{ id: 1, conversationId: "app/nightly", title: null, text: "Disk is 91% full.", createdAt: "2026-11-22T08:00:00.000Z" },
 	]);
 });
 

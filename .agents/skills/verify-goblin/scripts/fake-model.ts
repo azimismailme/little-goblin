@@ -691,6 +691,10 @@ const server = Bun.serve({
 			if (secretMarker !== null) {
 				return toolCallResponse("request_secret", { name: secretMarker[1]!.trim() }, parsed.data.stream === true);
 			}
+			const titledMatch = /\[post-titled ([^|\]]+)\|([^\]]*)\]/.exec(markerText);
+			if (titledMatch !== null) {
+				return toolCallResponse("post", { title: titledMatch[1]!, text: titledMatch[2]! }, parsed.data.stream === true);
+			}
 			const postMatch = /\[post ([^\]]*)\]/.exec(markerText);
 			if (postMatch !== null) {
 				return toolCallResponse("post", { text: postMatch[1]! }, parsed.data.stream === true);

@@ -12,7 +12,7 @@ Above the panel tabs, the shoulders follow the thin solid gray ring. It has no f
 
 ## Driving it with agent-browser
 
-The fake model turns `[post <text>]` in the last user message into one `post` tool call with that text, untouched (spaces and line breaks included, so the tool's own trimming and length checks are reachable), then replies with the usual echo.
+The fake model turns `[post <text>]` in the last user message into one `post` tool call with that text, untouched (spaces and line breaks included, so the tool's own trimming and length checks are reachable), then replies with the usual echo. `[post-titled <title>|<text>]` also sends a title.
 
 ```sh
 ab fill '[aria-label="Message draft"]' '[post Backup finished.

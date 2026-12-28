@@ -326,9 +326,9 @@ test("posts show in Activity by time beside finished work and open their chat", 
 			busy: [],
 			otherBusy: 0,
 			posts: [
-				{ id: 3, text: "Backup finished.\nAll disks OK.", createdAt: "2026-11-21T03:00:00Z", conversation: { id: "app/nightly", rolling: false } },
-				{ id: 2, text: "Morning summary is ready.", createdAt: "2026-11-20T12:00:00Z", conversation: { id: "app/roll-1", rolling: true } },
-				{ id: 1, text: "From Telegram.", createdAt: "2026-11-19T12:00:00Z", conversation: null },
+				{ id: 3, title: null, text: "Backup finished.\nAll disks OK.", createdAt: "2026-11-21T03:00:00Z", conversation: { id: "app/nightly", rolling: false } },
+				{ id: 2, title: null, text: "Morning summary is ready.", createdAt: "2026-11-20T12:00:00Z", conversation: { id: "app/roll-1", rolling: true } },
+				{ id: 1, title: null, text: "From Telegram.", createdAt: "2026-11-19T12:00:00Z", conversation: null },
 			],
 		},
 		delegations: [
@@ -373,7 +373,7 @@ test("posts show in Activity by time beside finished work and open their chat", 
 test("Activity offers See all only when rows are hidden, and it opens the activity page", async () => {
 	const posts = (n: number) =>
 		Array.from({ length: n }, (_, i) => ({
-			id: n - i, text: `Post ${n - i}`, createdAt: new Date(Date.UTC(2026, 10, 21, 0, n - i)).toISOString(), conversation: null,
+			id: n - i, title: null, text: `Post ${n - i}`, createdAt: new Date(Date.UTC(2026, 10, 21, 0, n - i)).toISOString(), conversation: null,
 		}));
 	const render = async (count: number, onOpenPage: (page: string) => void = () => {}) => {
 		const data = { ...baseData(0), activity: { busy: [], otherBusy: 0, posts: posts(count) } } as unknown as Parameters<typeof GoblinPanel>[0]["data"];

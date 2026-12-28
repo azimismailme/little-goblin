@@ -18,6 +18,7 @@ function appPost(post: Post, deps: Pick<AppChannelDeps, "store">): AppPost {
 		id: post.id,
 		text: post.text,
 		createdAt: post.createdAt,
+		title: post.title,
 		conversation: linked ? { id, rolling: deps.store.isAppRoll(id) } : null,
 	};
 }
