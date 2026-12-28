@@ -1168,3 +1168,32 @@ test("a decided bot card shows its name and state; missing rows stay no longer a
 	expect(container.textContent).toContain("Approval #4 is no longer available.");
 	expect(paths.length).toBeGreaterThanOrEqual(3);
 });
+
+test("an action approved on the Programs page keeps its card and Stop when the list drops it", async () => {
+	const answer = Promise.withResolvers<Response>();
+	const sent: string[] = [];
+	globalThis.fetch = Object.assign(
+		(input: string | URL | Request) => {
+			const url = input instanceof Request ? input.url : String(input);
+			sent.push(url);
+			return sent.length === 1 ? answer.promise : Promise.resolve(Response.json({ status: "stopped" }));
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const list = (actions: AppActionRequest[]) => ({
+		data: { programs: [], bots: [], mail: [], actions, workingActions: actions.length === 0 ? [ACTION.id] : [], serverTimeZone: "UTC" },
+		loading: false,
+		err: null,
+		refresh: () => Promise.resolve(),
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(<ApprovalsPanel token={null} approvals={list([ACTION])} />));
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => root?.render(<ApprovalsPanel token={null} approvals={list([])} />));
+	expect(cardButton("Stop")).toBeDefined();
+	await act(async () => cardButton("Stop")?.click());
+	expect(sent).toHaveLength(2);
+	await act(async () => answer.resolve(Response.json({ status: "stopped" })));
+	expect(container.querySelector("h3")?.textContent).toContain("stopped");
+	expect(cardButton("Stop")).toBeUndefined();
+});

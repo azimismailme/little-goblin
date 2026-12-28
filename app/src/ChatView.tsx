@@ -493,7 +493,7 @@ export function ChatView({
   placeholder?: string | undefined;
   jumpTo?: JumpTarget | undefined;
   onJumped?: ((n: number) => void) | undefined;
-  onHistoryShown?: ((conversationId: string, throughSeq: number) => void) | undefined;
+  onHistoryShown?: ((conversationId: string, throughSeq: number, noticeSeq: number | null) => void) | undefined;
   eventSilence?: typeof FEED_SILENCE;
   now?: number;
 }) {
@@ -672,7 +672,7 @@ function Chat({
   placeholder?: string | undefined;
   jumpTo?: JumpTarget | undefined;
   onJumped?: ((n: number) => void) | undefined;
-  onHistoryShown?: ((conversationId: string, throughSeq: number) => void) | undefined;
+  onHistoryShown?: ((conversationId: string, throughSeq: number, noticeSeq: number | null) => void) | undefined;
   initialThroughSeq: number | undefined;
   eventSilence: typeof FEED_SILENCE;
   deleted: boolean;
@@ -713,10 +713,11 @@ function Chat({
   const reads = useRef({ issued: 0, applied: 0, failed: 0, counted: 0, replace: false });
   const [readFailures, setReadFailures] = useState(0);
   const [throughSeq, setThroughSeq] = useState(initialThroughSeq);
-  const reportShown = useEffectEvent((seq: number) => onHistoryShown?.(conversationId, seq));
+  const [endsInNotice, setEndsInNotice] = useState(initial.at(-1)?.role === "system");
+  const reportShown = useEffectEvent((seq: number, notice: boolean) => onHistoryShown?.(conversationId, seq, notice ? seq : null));
   useEffect(() => {
-    if (throughSeq !== undefined) reportShown(throughSeq);
-  }, [throughSeq]);
+    if (throughSeq !== undefined) reportShown(throughSeq, endsInNotice);
+  }, [throughSeq, endsInNotice]);
   const [storedAsOf] = useState(() => new Map(initial.map((m) => [m.id, 0])));
   const markStored = (ids: string[], read = reads.current.issued) => {
     for (const id of ids) storedAsOf.set(id, Math.max(read, storedAsOf.get(id) ?? 0));
@@ -931,6 +932,7 @@ function Chat({
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
         setThroughSeq(r.throughSeq);
+        setEndsInNotice(r.messages.at(-1)?.role === "system");
         return r.messages;
       },
       (err: unknown) => {

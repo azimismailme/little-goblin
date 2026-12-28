@@ -236,11 +236,13 @@ function stoppable(state: AppActionRequest["state"]): boolean {
 	return state === "approved" || state === "running";
 }
 
-export function ActionApprovalCard({ token, request, onDone, onSettled }: {
+export function ActionApprovalCard({ token, request, onDone, onSettled, onStart, onStartFailed }: {
 	token: string | null;
 	request: AppActionRequest;
 	onDone?: () => Promise<void>;
 	onSettled?: (request: AppActionRequest) => void;
+	onStart?: (request: AppActionRequest) => void;
+	onStartFailed?: (id: number) => void;
 }) {
 	const [busy, setBusy] = useState(false);
 	const [settled, setSettled] = useState(request.state !== "pending");
@@ -307,6 +309,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 		setBusy(true);
 		setRunning(action === "approve");
 		setError(null);
+		onStart?.(request);
 		try {
 			const result = await decideActionApproval(token, request.id, action, binding);
 			setSettled(true);
@@ -318,6 +321,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 				...(result.outcome === undefined ? {} : { outcome: result.outcome }),
 			});
 		} catch (err) {
+			onStartFailed?.(request.id);
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
 			setBusy(false);
@@ -434,6 +438,12 @@ export function ApprovalsPanel({
 		]);
 		void approvals.refresh();
 	}, [approvals]);
+	const forgetAction = useCallback((id: number) => {
+		setSettledActions((current) => current.filter((item) => item.id !== id));
+	}, []);
+	const followAction = useCallback((request: AppActionRequest) => {
+		setSettledActions((current) => [...current.filter((item) => item.id !== request.id), request]);
+	}, []);
 	const dismissSettledAction = useCallback(async (id: number) => {
 		setSettledActions((current) => current.filter((item) => item.id !== id));
 		await approvals.refresh();
@@ -480,6 +490,8 @@ export function ApprovalsPanel({
 					request={request}
 					onDone={() => dismissSettledAction(request.id)}
 					onSettled={rememberSettledAction}
+					onStart={followAction}
+					onStartFailed={forgetAction}
 				/>
 			))}
 		</div>

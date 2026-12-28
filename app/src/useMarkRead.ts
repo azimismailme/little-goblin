@@ -18,6 +18,7 @@ function useDocumentVisible(): boolean {
 export interface ShownHistory {
 	id: string;
 	throughSeq: number;
+	noticeSeq: number | null;
 }
 
 export function useMarkRead(token: string | null, onScreen: string | null, shown: ShownHistory | null): string | null {
@@ -30,9 +31,10 @@ export function useMarkRead(token: string | null, onScreen: string | null, shown
 		(entry) => entry.id === onScreen,
 	);
 	const id = conv?.id ?? null;
-	const through = shown !== null && shown.id === id ? shown.throughSeq : 0;
-	const newReply = conv === undefined || conv.busy ? null : conv.newReply;
-	const seq = newReply !== null && newReply <= through ? newReply : null;
+	const here = shown !== null && shown.id === id ? shown : null;
+	const idle = conv !== undefined && !conv.busy;
+	const newReply = idle && conv.newReply !== null && conv.newReply <= (here?.throughSeq ?? 0) ? conv.newReply : null;
+	const seq = idle ? (here?.noticeSeq ?? newReply) : null;
 
 	useEffect(() => {
 		if (!visible || id === null || seq === null) return;

@@ -385,6 +385,19 @@ describe("program alert destination", () => {
 		expect(r.texts(roll.id)[0]).not.toContain("Zanzibar");
 	});
 
+	test("a private run chat deleted before its notice keeps its message out of the main chat", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const program = r.createProgram(r.bot.mainConversationId);
+		const { runChat } = r.freshRun(program.id, { outcome: "done", message: "Zanzibar is ready" });
+		r.store.setMeta(runChat.id, { memoryExcluded: true });
+		r.store.deleteConversation(runChat.id);
+		r.deliver();
+		expect(r.texts(roll.id)).toHaveLength(1);
+		expect(r.texts(roll.id)[0]).toContain("has news.");
+		expect(r.texts(roll.id)[0]).not.toContain("Zanzibar");
+	});
+
 	test("a private side chat still gets its own program's message", () => {
 		const r = rig();
 		const side = r.sideChat("side");

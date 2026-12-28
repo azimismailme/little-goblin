@@ -144,7 +144,7 @@ const ALERT_DETAIL = `WITH ran AS (
 	)
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
 		r.outcome, r.conversation_id,
-		CASE WHEN (a.on_record AND COALESCE(c.memory_excluded, 0) = 0) OR ${offRecordSql("a.home")} = 1
+		CASE WHEN (a.on_record AND (r.conversation_id IS NULL OR c.memory_excluded = 0)) OR ${offRecordSql("a.home")} = 1
 			THEN r.message END AS message,
 		a.home,
 		CASE WHEN a.on_record THEN a.name END AS program_name,

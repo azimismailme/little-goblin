@@ -68,6 +68,7 @@ describe("home screen", () => {
 	let listVersion: number;
 	let listGets: number;
 	let throughSeq: number;
+	let shownMessages: unknown[];
 	let tokenDead: boolean;
 	let listDown = false;
 	let messageGets: string[];
@@ -197,7 +198,7 @@ describe("home screen", () => {
 		if (path.endsWith("/messages")) {
 			messageGets.push(path.split("/").at(-2)!);
 			return Response.json({
-				messages: [],
+				messages: shownMessages,
 				start: 0,
 				olderCursor: null,
 				throughSeq,
@@ -233,6 +234,7 @@ describe("home screen", () => {
 		listVersion = 1;
 		listGets = 0;
 		throughSeq = 1000;
+		shownMessages = [];
 		tokenDead = false;
 		listDown = false;
 		messageGets = [];
@@ -799,6 +801,16 @@ describe("home screen", () => {
 		await setHidden(false);
 		await waitFor(() => reads.length > 0, "the mark after the chat caught up");
 		expect(reads.map(({ id, body }) => ({ id, body }))).toEqual([{ id: "one", body: { seq: 4 } }]);
+	});
+
+	test("a chat that ends in a notice is marked read through that notice, without a new reply", async () => {
+		throughSeq = 11;
+		shownMessages = [{ id: "n1", role: "system", parts: [{ type: "text", text: "Reminder: Hydrate" }] }];
+		conversations = [conv("one")];
+		await open("/app/c/one");
+		expect(reads.map(({ id, body }) => ({ id, body }))).toEqual([{ id: "one", body: { seq: 11 } }]);
+		await publish();
+		expect(reads).toHaveLength(1);
 	});
 
 	test("T15: a chat that still replies is marked read only when the reply ends", async () => {

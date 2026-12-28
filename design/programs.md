@@ -219,7 +219,8 @@ unconfirmed, needs the operator, or passes a message with its report; a
 reported message posts a notice in the program's own chat that reads as a
 chat message: the program's name, the run's own words, and one link to its
 chat. When the run or the program's chat is off the record, the words stay out
-of every other chat: the notice says only that the program has news, by id
+of every other chat, and so do the words of a run whose chat was deleted
+first: the notice says only that the program has news, by id
 when its chat is off the record, with the link.
 A private chat still gets its own program's words (operator, 2026-12-27,
 #1348). The program's run history links each run to its chat, and the

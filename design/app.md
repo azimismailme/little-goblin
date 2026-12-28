@@ -1229,7 +1229,8 @@ is now the home screen, and the avatar means only the agent.
   the newest event the operator has seen; a newer assistant event is new. The
   app marks it when the chat is on screen in a visible tab and no reply runs,
   so one device clears it for all. It marks the seq it showed, so a reply that
-  lands meanwhile stays new. The upgrade stamps every old chat as read. A
+  lands meanwhile stays new. A chat that ends in a notice is marked through
+  that notice, so its stored push does not ring again. The upgrade stamps every old chat as read. A
   branch or spin-off is born read. A subagent chat is never new: its parent
   relays the result.
 - **Working** (accent ring). A reply, a subagent or a delegation of that chat

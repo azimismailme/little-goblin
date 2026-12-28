@@ -394,7 +394,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/api/settings   
 
 # the app channel's auth mode, through the front it actually uses
 curl -s -o /dev/null -w '%{http_code}\n' <publicUrl>/api/app/conversations         # 401 = bearer enforced; 200 = trust mode — funnel + 200 means stop and set appToken
-grep -h 'app channel' ~/goblin/state/goblin.log.1 ~/goblin/state/goblin.log 2>/dev/null | tail -3                             # the boot-mode lines
+grep -h 'app channel' ~/goblin/state/goblin.log.{4,3,2,1} ~/goblin/state/goblin.log 2>/dev/null | tail -3                             # the boot-mode lines
 
 # secrets that exist (structure only — never print values)
 jq -r '.name' ~/goblin/auth.jsonl

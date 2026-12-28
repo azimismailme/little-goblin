@@ -571,7 +571,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const railCurrent = route.kind === "conversation" || route.kind === "window" ? route.id : null;
 	const openRoll = route.kind === "page" && route.page === "rolling" ? rollingId : null;
 	const [shownHistory, setShownHistory] = useState<ShownHistory | null>(null);
-	const historyShown = useCallback((id: string, throughSeq: number) => setShownHistory({ id, throughSeq }), []);
+	const historyShown = useCallback((id: string, throughSeq: number, noticeSeq: number | null) => setShownHistory({ id, throughSeq, noticeSeq }), []);
 	const seen = useMarkRead(token, current ?? openRoll, shownHistory);
 	const desktopScope = current ?? openRoll;
 	const page: Page = route.kind === "home" || route.kind === "conversation"
