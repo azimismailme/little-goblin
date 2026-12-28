@@ -697,3 +697,18 @@ test("Scheduled says when reminders cannot load instead of looking empty", async
 	expect(container.textContent).toContain("Couldn't load reminders.");
 	expect(container.textContent).not.toContain("Nothing scheduled.");
 });
+
+test("Scheduled comes before running work in Activity", async () => {
+	const data = {
+		...baseData(0),
+		serverTimeZone: "UTC",
+		reminders: [reminder({})],
+		activity: { busy: [], otherBusy: 1, posts: [] },
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	root = createRoot(container);
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	const text = container.querySelector(".goblin-panel-rows")?.textContent ?? "";
+	expect(text).toContain("Running");
+	expect(text.indexOf("1 scheduled")).toBeGreaterThanOrEqual(0);
+	expect(text.indexOf("1 scheduled")).toBeLessThan(text.indexOf("Running"));
+});

@@ -1573,7 +1573,7 @@ function Chat({
   // newest pointer is the live boundary the model's context currently
   // starts from. Two folds can land on one index, so each slot holds
   // a list.
-  const timeByMessage = timeMarks(displayed);
+  const timeByMessage = timeMarks(visible);
   const marksByIndex = new Map<number, AppCompactionMark[]>();
   const topMarks: AppCompactionMark[] = [];
   for (const mark of viewMarks) {

@@ -549,8 +549,8 @@ export function Composer({
 	const formRef = useRef<HTMLFormElement | null>(null);
 	const fitBox = (empty: boolean) => {
 		const form = formRef.current;
-		if (empty) form?.removeAttribute("data-tall");
-		else if ((form?.querySelector<HTMLElement>(".message-box")?.offsetHeight ?? 0) > ONE_LINE_BOX_PX) form?.setAttribute("data-tall", "");
+		form?.removeAttribute("data-tall");
+		if (!empty && (form?.querySelector<HTMLElement>(".message-box")?.offsetHeight ?? 0) > ONE_LINE_BOX_PX) form?.setAttribute("data-tall", "");
 	};
 	const onBoxChange = (next: Draft) => {
 		fitBox(next.shelf.length === 0 && next.items.every((item) => item.type === "text" && item.text.trim() === ""));

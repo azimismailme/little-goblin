@@ -60,7 +60,7 @@
 	--app-active: color-mix(in oklab, var(--app-fg) 10%, transparent);
 	--app-surface: color-mix(in oklab, var(--app-fg) 7%, var(--app-bg));
 	--app-surface-strong: color-mix(in oklab, var(--app-fg) 17%, var(--app-bg));
-	--app-bubble-user: color-mix(in oklab, var(--app-accent) 28%, var(--app-bg));
+	--app-bubble-user: color-mix(in oklab, var(--app-accent) 20%, var(--app-bg));
 
 	/* Their gray ramp, derived off the knobs: bg mixed 96%..10% toward fg. */
 	--app-gray-50: color-mix(in oklab, var(--app-bg) 96%, var(--app-fg));

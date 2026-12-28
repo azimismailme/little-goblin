@@ -258,7 +258,7 @@ describe("text contrast tokens", () => {
 		top.rgb.map((c, i) => top.a * c + (1 - top.a) * (under[i] ?? 0)) as [number, number, number];
 
 	const texts = ["fg", "fg-muted", "fg-subtle", "accent", "danger", "success", "warning"];
-	const surfaces = ["bg", "gray-50", "gray-100", "gray-200", "control-bg"];
+	const surfaces = ["bg", "gray-50", "gray-100", "gray-200", "control-bg", "bubble-user"];
 
 	test.each([
 		["dark", base],

@@ -670,19 +670,6 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				)}
 				<TabsPanel value="activity">
 					<div className="goblin-panel-rows">
-						{all.thisChat !== null && (
-							<PanelSection title="This chat">
-								<ActivityRow row={all.thisChat} />
-							</PanelSection>
-						)}
-						{(running.length > 0 || otherBusy > 0) && (
-							<PanelSection title="Running">
-								{running.map((row) => (
-									<ActivityRow key={row.key} row={row} />
-								))}
-								{otherBusy > 0 && <ActivityRow row={otherBusyRow(otherBusy)} />}
-							</PanelSection>
-						)}
 						{(scheduledRows.length > 0 || scheduledError !== null) && (
 							<PanelSection title={scheduledRows.length === 0 ? "Scheduled" : `${scheduledRows.length} scheduled`}>
 								{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}
@@ -694,6 +681,19 @@ export function GoblinPanel(props: GoblinPanelProps) {
 										{allScheduled ? "Show fewer" : `Show ${moreScheduled} more`}
 									</button>
 								)}
+							</PanelSection>
+						)}
+						{all.thisChat !== null && (
+							<PanelSection title="This chat">
+								<ActivityRow row={all.thisChat} />
+							</PanelSection>
+						)}
+						{(running.length > 0 || otherBusy > 0) && (
+							<PanelSection title="Running">
+								{running.map((row) => (
+									<ActivityRow key={row.key} row={row} />
+								))}
+								{otherBusy > 0 && <ActivityRow row={otherBusyRow(otherBusy)} />}
 							</PanelSection>
 						)}
 						{scheduledRows.length === 0 && scheduledError === null && <p className="empty">Nothing scheduled.</p>}

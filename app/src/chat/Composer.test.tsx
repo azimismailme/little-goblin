@@ -648,6 +648,24 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(textareaValue()).toBe("hello\nworld");
 	};
 
+	test("the one-row layout returns when a wrapped draft fits one line again", async () => {
+		await mount();
+		const form = container.querySelector("form.composer")!;
+		const box = container.querySelector(".message-box")!;
+		Object.defineProperty(box, "offsetHeight", {
+			configurable: true,
+			get: () => {
+				const chars = box.textContent?.length ?? 0;
+				const perLine = form.hasAttribute("data-tall") ? 40 : 20;
+				return Math.ceil(chars / perLine) * 24;
+			},
+		});
+		await type("a".repeat(30));
+		expect(form.hasAttribute("data-tall")).toBe(true);
+		await type("short");
+		expect(form.hasAttribute("data-tall")).toBe(false);
+	});
+
 	test("phone Enter adds a line and never sends", async () => {
 		phoneWidth = true;
 		await mount();

@@ -985,6 +985,32 @@ describe("reply work header", () => {
     expect(dom.container.querySelector(".work-header")?.textContent).toBe("Working for 28s");
   });
 
+  test("a hidden sent-media row does not swallow the time label", async () => {
+    const messages: UIMessage[] = [
+      { id: "u", role: "user", metadata: { createdAt: "2026-01-01T09:00:00Z" }, parts: [{ type: "text", text: "send" }] },
+      {
+        id: "m",
+        role: "assistant",
+        metadata: { createdAt: "2026-01-01T11:00:00Z", sentMedia: { replyId: "a", toolCallId: "t1" } },
+        parts: [{ type: "text", text: "sent file" }],
+      },
+      { id: "a", role: "assistant", metadata: { createdAt: "2026-01-01T11:00:01Z" }, parts: [toolPart, { type: "text", text: "done" }] },
+    ];
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/messages")) return json({ messages, ratings: [], rateableMessageIds: [] });
+      if (url.endsWith("/events")) return new Response(new ReadableStream({ start() {} }), {
+        headers: { "content-type": "text/event-stream" },
+      });
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      if (url.endsWith("/pending")) return json({ items: [] });
+      return json({ model: "test", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+    }, { preconnect: dom.realFetch.preconnect });
+    await render();
+    await settle(() => dom.container.textContent?.includes("done") === true);
+    expect(dom.container.querySelectorAll(".time-mark")).toHaveLength(2);
+  });
+
   test("a sent-media tail keeps the owning assistant live", async () => {
     const messages: UIMessage[] = [
       { id: "u", role: "user", parts: [{ type: "text", text: "send" }] },
