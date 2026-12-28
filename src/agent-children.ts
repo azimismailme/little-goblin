@@ -40,6 +40,8 @@ export type AgentChildStatus =
 // (delegation-notices.ts); a child's claim is bounded before it is
 // fenced into the parent's history.
 const RESULT_CAP = 16 * 1024;
+const LOOP_CUT_LINE =
+	"[Goblin's loop detector cut this subagent before it finished. The text below is what it could say at that point.]";
 
 export const PUBLIC_BRIEF_MAX_CHARS = 4000;
 
@@ -487,7 +489,10 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					settle(conversationId, "needs-input", ask, submitted);
 				} else {
 					const last = store.lastEntry(conversationId, "assistant");
-					const result = last === null ? null : messageText(last.message);
+					const text = last === null ? null : messageText(last.message);
+					const cut = done.forced === "repeat" || done.forced === "watchdog";
+					if (cut) log.info("agent child cut by the loop detector", { child: conversationId, forced: done.forced });
+					const result = cut ? `${LOOP_CUT_LINE}\n\n${text === null || text === "" ? "(no reply text)" : text}` : text;
 					settle(conversationId, "done", result, submitted);
 				}
 			} else if (done.kind === "fenced") {

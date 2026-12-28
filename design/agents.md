@@ -141,6 +141,10 @@ second in-turn reader.
   parent gets a `failed` notice that names it. No mid-tool resume and no
   timeout-and-revive. A child cut while it waited for its desktop fails the
   same way; a child that waited for a slot stays queued.
+- **Cut by the loop detector** (decided by the operator, 2026-12-27, #1371).
+  The child's status stays `done`, and one line before its result says that
+  the loop detector cut it. Only children on the ai-sdk engine: the Claude
+  engine has no loop detector.
 
 ## `delegate`: external harness runs on hc
 
