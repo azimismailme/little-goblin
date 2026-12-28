@@ -3,7 +3,10 @@ import { z } from "zod";
 import { defineTool } from "../tool.ts";
 import { deferred, policyForTestTools, waitUntil } from "../testkit.ts";
 import { textModel } from "../testkit/fake-model.ts";
+import { claudeScript } from "../testkit/turn-script-claude.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
+import type { ScriptCall, ScriptedModel } from "../testkit/turn-script.ts";
+import { CONTEXT_PART, type ContextPartData, contextText } from "../message-context.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
 interface EventReader {
@@ -217,6 +220,97 @@ describe("app conversation events", () => {
 			http.stop();
 		}
 	});
+
+	for (const route of ["tools resent", "tools in the input", "claude"] as const) {
+		test(`${route}: a message typed while a turn runs reaches the model as it is stored`, async () => {
+			const conversationId = "app/typed-while-busy";
+			const reply = (text: string): ScriptCall => ({ kind: "reply", parts: [{ type: "text", text }] });
+			const sdk = sdkScript();
+			const script: ScriptedModel = route === "claude" ? claudeScript() : sdk;
+			script.script(
+				{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+				reply("first done"),
+				reply("queued done"),
+				reply("later done"),
+			);
+			const gate = deferred<void>();
+			const entered = deferred<void>();
+			const { http, call, runtime, store, windowCapture } = setup({
+				token: APP_TOKEN_NAME,
+				scriptedModel: route === "tools in the input"
+					? { ...sdk, step: () => ({ ...sdk.step(), toolsInInput: true }) as ReturnType<ScriptedModel["step"]> }
+					: script,
+				policyOf: policyForTestTools(["probe"]),
+				makeTools: () => ({
+					probe: defineTool({
+						description: "probe",
+						input: z.object({}),
+						execute: async () => {
+							entered.resolve();
+							await gate.promise;
+							return "ok";
+						},
+					}),
+				}),
+			});
+			const send = async (id: string, text: string, whenBusy?: "steer" | "followUp") => {
+				const sent = await call("/api/app/chat", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						conversationId,
+						...(whenBusy === undefined ? {} : { whenBusy }),
+						message: { id, role: "user", parts: [{ type: "text", text }] },
+					}),
+				});
+				expect(sent.status).toBe(202);
+			};
+			const idle = () => waitUntil(() => !runtime.busy(conversationId), "chat is idle");
+			const stampOf = (id: string): string => {
+				const stored = store.history(conversationId).find((message) => message.id === id)!;
+				const part = stored.parts.find(({ type }) => type === CONTEXT_PART) as { data: ContextPartData };
+				return contextText(part.data);
+			};
+			try {
+				await call("/api/app/conversations", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ id: "typed-while-busy" }),
+				});
+				await send("first", "start");
+				await entered.promise;
+				await send("typed", "typed while busy");
+				if (route !== "claude") await send("queued", "queued for later", "followUp");
+				gate.resolve();
+				await idle();
+				const typed = {
+					role: "user",
+					content: [
+						{ type: "text", text: "typed while busy" },
+						{ type: "text", text: stampOf("typed") },
+					],
+				};
+				if (route === "claude") {
+					expect(script.requests()).toHaveLength(1);
+					expect(windowCapture.read(conversationId)?.capture.messages).toContainEqual(typed);
+					return;
+				}
+				await send("later", "later");
+				await idle();
+				const prompts = sdk.callOptions().map((options) => (JSON.parse(options) as { prompt: unknown[] }).prompt);
+				expect(prompts).toHaveLength(4);
+				expect(prompts[1]!.at(-1)).toEqual(typed);
+				for (let at = 1; at < prompts.length; at++) {
+					const last = prompts[at - 1]!;
+					expect(JSON.stringify(prompts[at]!.slice(0, last.length))).toBe(JSON.stringify(last));
+				}
+			} finally {
+				gate.resolve();
+				http.stop();
+				await runtime.shutdown();
+			}
+		});
+	}
 
 	test("a claimed follow-up leaves the inbox and can no longer be deleted", async () => {
 		const { http, call, runtime, store } = setup({

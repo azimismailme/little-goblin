@@ -725,11 +725,12 @@ export class Runtime {
 				}
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message, and one was passed
 				const seq = this.deps.store.append(convId, [row.message])[0]!;
-				return { turn, id: meta.id, seq };
+				return { turn, id: meta.id, seq, message: row.message };
 			}),
 		)();
-		for (const { turn, id, seq } of claimed) {
+		for (const { turn, id, seq, message } of claimed) {
 			turn.seq = seq;
+			turn.message = message;
 			delete turn.pending;
 			log.info("app pending input claimed", {
 				conversation: convId,
