@@ -28,6 +28,8 @@ import type { Runtime } from "./runtime.ts";
 import type { RunOwnershipHooks } from "./turn/run-ownership.ts";
 import type { TurnSink } from "./turn/sink.ts";
 import type { JournalStatus, TurnJournal } from "./turn-journal.ts";
+import { isSelfWake } from "./self-wakes.ts";
+import type { SelfWakes } from "./self-wakes.ts";
 import type { DevelopmentInput, ReconcilePlan, WakeRecord, WakeStore } from "./wake-store.ts";
 
 export interface WakeDispatcherDeps {
@@ -38,6 +40,7 @@ export interface WakeDispatcherDeps {
 	// The wake turn's delivery sink — the composition's bell/delivery
 	// routing by channel, same as every headless submit.
 	sinkFor(conv: Conversation, trigger: Message): TurnSink;
+	selfWakes?: SelfWakes;
 	// Pre-execution submit failures retry under bounded exponential
 	// backoff; the defaults are production-sized, tests inject smaller.
 	backoff?: { baseMs: number; capMs: number };
@@ -263,7 +266,7 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			});
 			return;
 		}
-		const claimed = wakes.commit(
+		const commit = () => wakes.commit(
 			rec.wakeId,
 			({ id, text, conversationId }) => {
 				const parts: Message["parts"] = [{ type: "text", text }];
@@ -275,6 +278,14 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 				]);
 			},
 		);
+		let claimed: WakeRecord;
+		if (deps.selfWakes !== undefined && isSelfWake(rec.kinds)) {
+			const taken = deps.selfWakes.take(store.appRollDestination(rec.conversationId), commit);
+			if (!taken.woke) return;
+			claimed = taken.result;
+		} else {
+			claimed = commit();
+		}
 		if (claimed.state === "claimed") submitGuarded(claimed);
 	}
 

@@ -59,6 +59,7 @@ export interface WakeRecord {
 	claimedAt: string | null;
 	settledAt: string | null;
 	kind: string;
+	kinds: string[];
 	/** Composed trigger text — the wake's events in id order. */
 	text: string;
 	events: { eventId: number; sourceKey: string }[];
@@ -337,6 +338,7 @@ export function openWakeStore(db: Database): WakeStore {
 			claimedAt: parsed.claimed_at,
 			settledAt: parsed.settled_at,
 			kind: events[0]?.kind ?? "wake",
+			kinds: events.map((e) => e.kind),
 			text: events.map((e) => e.text).join("\n"),
 			events: events.map((e) => ({ eventId: e.event_id, sourceKey: e.source_key })),
 			...(watchHandoverRoots.length === 0 ? {} : { watchHandoverRoots: [...new Set(watchHandoverRoots)] }),

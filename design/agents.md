@@ -206,6 +206,20 @@ Tools And Connectors). Behavior lives in `src/agent/tools/watch.ts`,
 
 - A watch fires once, then ends. Following longer is Goblin's call, by
   adding another.
+- **A chat cannot wake itself forever** (decided by the operator,
+  2026-12-27). A chat counts the turns that its own watches, subagents and
+  delegations start. At `SELF_WAKE_LIMIT` in
+  [`src/self-wakes.ts`](../src/self-wakes.ts) it stops, asks the operator
+  once if it may continue, and holds the next wake. Any operator message in
+  the chat starts the count again and lets the held wake in. The count, the
+  question and the held wake follow the chat into a new conversation; only
+  opening one does not start the count again. In a Telegram chat a held wake
+  lands where it would land without the pause: a watch or subagent result in
+  the conversation that started the work, a delegation result in the newest
+  one. The answer goes to the same Telegram chat. Program runs
+  and repeating reminders do not count and do not reset it; handovers have
+  their own limit; an operator's own action (a desktop handed back, a
+  submitted secret, a stopped delegation) always wakes the chat.
 - Goblin acts on T3 Code through the `t3` CLI in its shell, not through a
   tool. `src/t3.ts` exists only so the observer can read threads.
 - Responsibilities, the work feed and reminder pushes were removed for

@@ -80,6 +80,7 @@ export function expectedTables(config: Config | undefined): string[] {
 		"public_grants",
 		"raw_tool_results",
 		"repeating_reminders",
+		"self_wakes",
 		"reply_ratings",
 		"smtp_outbox",
 		"source_records",
