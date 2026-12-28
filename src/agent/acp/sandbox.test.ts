@@ -133,6 +133,17 @@ describe("acp sandbox", () => {
 				bwrap: process.execPath,
 			}),
 		).rejects.toThrow(/credentials file is missing/);
+		await expect(
+			prepareAcpSandbox({
+				command: f.binary,
+				home,
+				credentials: join(home, ".local/share"),
+				bwrap: process.execPath,
+			}),
+		).rejects.toThrow(/credentials file is missing or not a file/);
+		await expect(
+			prepareAcpSandbox({ command: "~/.local/share", home, bwrap: process.execPath }),
+		).rejects.toThrow(/Devin binary is missing/);
 		const noCredHome = tmpDir("goblin-acp-nocred-");
 		const noCredBinary = fixture(noCredHome).binary;
 		rmSync(join(noCredHome, ".local/share/devin/credentials.toml"));

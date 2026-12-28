@@ -351,4 +351,17 @@ describe("acp connection", () => {
 		const outcome = await createAcpEngine({ connect: fake.connect }).run(input);
 		expect(outcome.kind).toBe("ok");
 	});
+
+	test("a message that never ends is refused before it can fill memory", async () => {
+		const fake = await fakeAcp({
+			steps: [{ type: "flood", chars: 17 * 1024 * 1024 }, { type: "hold" }],
+		});
+		const { input } = rig({ silenceMs: 3_000 });
+		const outcome = await createAcpEngine({ connect: fake.connect }).run(input);
+		if (outcome.kind !== "failed") throw new Error(`expected failed, got ${outcome.kind}`);
+		expect(outcome.errorText).toBe("acp protocol: message is too large");
+		const pid = fake.wire().find((entry) => entry.type === "started")?.pid;
+		if (typeof pid !== "number") throw new Error("fake Devin did not report its pid");
+		expect(() => process.kill(pid, 0)).toThrow();
+	});
 });

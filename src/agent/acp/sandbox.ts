@@ -4,8 +4,8 @@ import { join } from "node:path";
 import {
 	accessSync,
 	constants,
-	existsSync,
 	realpathSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { tempDir } from "../../dispose.ts";
@@ -21,7 +21,12 @@ export interface AcpSandbox {
 	cleanup(): Promise<void>;
 }
 
+function isFile(path: string): boolean {
+	return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+}
+
 function isExecutable(path: string): boolean {
+	if (!isFile(path)) return false;
 	try {
 		accessSync(path, constants.X_OK);
 		return true;
@@ -56,8 +61,8 @@ export async function prepareAcpSandbox(input: {
 		input.credentials ?? join(home, ".local/share/devin/credentials.toml"),
 		home,
 	);
-	if (!existsSync(credentials)) {
-		throw new Error(`acp sandbox: Devin credentials file is missing (${credentials})`);
+	if (!isFile(credentials)) {
+		throw new Error(`acp sandbox: Devin credentials file is missing or not a file (${credentials})`);
 	}
 	await using setup = new AsyncDisposableStack();
 	const settingsDir = setup.use(await tempDir("goblin-acp-")).path;

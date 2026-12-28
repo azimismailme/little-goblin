@@ -8,6 +8,8 @@ import { after } from "../../timing.ts";
 import type { Timer } from "../../timing.ts";
 import { openSilenceLimit } from "../model-silence.ts";
 
+const MAX_MESSAGE_CHARS = 16 * 1024 * 1024;
+
 export interface AcpUsage {
 	inputTokens: number | null;
 	outputTokens: number | null;
@@ -500,6 +502,10 @@ export async function connectAcp(
 						if (line !== "") handleLine(line);
 						if (fatalError !== null) return;
 						index = buffer.indexOf("\n");
+					}
+					if (buffer.length > MAX_MESSAGE_CHARS) {
+						failAll(new Error("acp protocol: message is too large"));
+						return;
 					}
 				}
 				const tail = (buffer + decoder.decode()).trim();

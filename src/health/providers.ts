@@ -4,7 +4,7 @@
 // no catalog refreshed, no provider constructed — a cold cache is
 // "unverified", never a fetch.
 
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../config-schema.ts";
@@ -63,9 +63,10 @@ export function providerReadiness(
 	for (const [name, p] of Object.entries(config.providers)) {
 		if (p.kind === "acp") {
 			const configured = p.credentials ?? "~/.local/share/devin/credentials.toml";
-			const present = existsSync(
+			const present = statSync(
 				configured.startsWith("~/") ? join(homedir(), configured.slice(2)) : configured,
-			);
+				{ throwIfNoEntry: false },
+			)?.isFile() === true;
 			results.push(
 				result(
 					`provider.${name}`,

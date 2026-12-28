@@ -23,6 +23,7 @@ export type FakeAcpStep =
 	  }
 	| { type: "mode"; mode: string; via?: "current_mode_update" | "config_option_update" }
 	| { type: "list-tools" }
+	| { type: "flood"; chars: number }
 	| { type: "hold" };
 
 export interface FakeAcpUsage {
@@ -279,6 +280,10 @@ function runChild(script: ChildScript): void {
 				});
 				log({ type: "mode", mode: step.mode, via });
 				await sleep(25);
+				continue;
+			}
+			if (step.type === "flood") {
+				process.stdout.write("x".repeat(step.chars));
 				continue;
 			}
 			if (step.type === "list-tools") {

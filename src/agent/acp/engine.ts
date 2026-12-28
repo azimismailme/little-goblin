@@ -9,7 +9,7 @@ import type {
 	ToolPart,
 	Usage,
 } from "../../message.ts";
-import type { ToolResultOutput } from "../../prompt-message.ts";
+import type { PromptMessage, ToolResultOutput } from "../../prompt-message.ts";
 import type { Tools } from "../../tool.ts";
 import { openAttemptRecorder } from "../../turn/attempt-recorder.ts";
 import type { StreamOutcome } from "../../turn/attempt-recorder.ts";
@@ -19,7 +19,7 @@ import { emitChunk } from "../../turn/live-wire.ts";
 import type { WireMember } from "../../turn/live-wire.ts";
 import type { WindowCapture } from "../../window-capture.ts";
 import { serializeToolDefs } from "../../window-capture.ts";
-import { promptText, safeJson, serializePrompt } from "../claude-code/prompt.ts";
+import { promptText, quoteRoleMarkers, safeJson, serializePrompt } from "../claude-code/prompt.ts";
 import { stoppedByCaller } from "../providers.ts";
 import { connectAcp } from "./connection.ts";
 import type { AcpConnect, AcpPromptResult, AcpUsage } from "./connection.ts";
@@ -36,6 +36,16 @@ function modelOutput(output: unknown): ToolResultOutput {
 	} catch {
 		return { type: "text", value: safeJson(output) };
 	}
+}
+
+function quoteOwnText(message: PromptMessage): PromptMessage {
+	if (message.role !== "assistant" || typeof message.content === "string") return message;
+	return {
+		...message,
+		content: message.content.map((part) =>
+			part.type === "text" ? { ...part, text: quoteRoleMarkers(part.text) } : part,
+		),
+	};
 }
 
 function usageTotals(usage: AcpUsage | null): Usage | null {
@@ -199,7 +209,7 @@ async function driveAcp<M extends WireMember>(
 		});
 	};
 
-	const prompt = [step.system, promptText(serializePrompt(deps.messages))].join("\n\n");
+	const prompt = [step.system, promptText(serializePrompt(deps.messages.map(quoteOwnText)))].join("\n\n");
 	let result: AcpPromptResult;
 	try {
 		result = await config.connect({
