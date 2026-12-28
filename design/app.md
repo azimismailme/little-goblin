@@ -225,7 +225,12 @@ when no conversation `/stream` reader and no `/events` subscriber is attached
 still waiting on the operator also rings, with Telegram as the fallback
 (`design/programs.md` → Reports and stages). `404`/`410`
 prune an endpoint; a transient send failure is tried once more about a minute
-later, only to devices still missing it. Telegram
+later, only to devices still missing it. The push of a repeating reminder or
+a program alert is stored with its chat line, so a restart before the first
+or the second try does not lose it (decided by the operator, 2026-12-27,
+#1369). Each send is counted before it starts, so a crash during a send uses
+one of the two. After two failed sends it is dropped with a log line. It is also
+dropped when the operator has read the chat. Telegram
 stays the bell for its own conversations and still rings app turns as the
 companion channel; Web Push is the app-owned path, not a replacement.
 

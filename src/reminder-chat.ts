@@ -27,10 +27,11 @@ export function reminderChat(deps: ReminderChatDeps, conversationId: string): st
 }
 
 export function reminderDelivery(
-	deps: ReminderChatDeps & { store: Pick<ConversationStore, "append">; sources: Pick<SourceStore, "markConversation"> },
+	deps: ReminderChatDeps & { store: Pick<ConversationStore, "append">; sources: Pick<SourceStore, "markConversation">; oweRing: ReminderDelivery["oweRing"] },
 ): ReminderDelivery {
 	return {
 		chatFor: (id) => reminderChat(deps, id),
+		oweRing: deps.oweRing,
 		append: (id, text, outsideOrigins) => {
 			deps.store.append(id, [noticeMessage(text)]);
 			if (outsideOrigins !== null) deps.sources.markConversation(id, ["reminder", ...outsideOrigins]);

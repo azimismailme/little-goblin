@@ -2118,6 +2118,8 @@ describe("app chat", () => {
 			unregisterAndroid: () => false,
 			stop: () => {},
 			notifyNotice: async () => {},
+			oweNotice: () => {},
+			sendOwedNotices: async () => {},
 			notifyDone: (conv, done) => {
 				pushed.push({ conversation: conv.id, done });
 				return Promise.resolve();
@@ -2162,6 +2164,8 @@ describe("app chat", () => {
 			unregisterAndroid: () => false,
 			stop: () => {},
 			notifyNotice: async () => {},
+			oweNotice: () => {},
+			sendOwedNotices: async () => {},
 			notifyDone: (conv) => {
 				pushed.push(conv.id);
 				return Promise.resolve();

@@ -561,13 +561,16 @@ async function boot() {
 		push: appPush,
 	});
 	delivery.firingDeps.flushReminders = () => {
-		const fired = reminders.deliverDue(reminderDelivery({ store, sources, config: () => configRef.current }));
-		for (const { id, conversationId, scheduledFor } of fired) {
-			runtime.emitConversationHistory(conversationId);
-			appPush.notifyNotice(conversationId, { key: `reminder:${id}:${scheduledFor}`, body: "A reminder is due" }).catch((err: unknown) => {
-				log.warn("reminder push failed", err, { reminder: id });
-			});
-		}
+		const fired = reminders.deliverDue(reminderDelivery({
+			store,
+			sources,
+			config: () => configRef.current,
+			oweRing: (id, key) => appPush.oweNotice(id, { key, body: "A reminder is due" }),
+		}));
+		for (const { conversationId } of fired) runtime.emitConversationHistory(conversationId);
+		appPush.sendOwedNotices().catch((err: unknown) => {
+			log.warn("stored pushes not sent — stay owed", err);
+		});
 	};
 	const mailboxWatcher = startMailboxWatcher({
 		reader: mailboxReader,

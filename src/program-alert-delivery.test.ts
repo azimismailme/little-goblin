@@ -6,7 +6,8 @@ import { openPrograms } from "./programs.ts";
 import { openSources } from "./sources.ts";
 import { openStore } from "./conversation.ts";
 import type { Config } from "./config-schema.ts";
-import { tmpDb, useHome } from "./testkit.ts";
+import { openAppPush } from "./app-push.ts";
+import { tmpDb, useHome, waitUntil } from "./testkit.ts";
 
 const config = {
 	providers: {},
@@ -44,10 +45,8 @@ function rig() {
 		config: () => ({ ...config, ...(publicUrl === undefined ? {} : { publicUrl }) }),
 		emitHistory: (id) => emitted.push(id),
 		push: {
-			notifyNotice: (id, notice) => {
-				pushed.push({ conversationId: id, key: notice.key });
-				return Promise.resolve();
-			},
+			oweNotice: (id, notice) => void pushed.push({ conversationId: id, key: notice.key }),
+			sendOwedNotices: () => Promise.resolve(),
 		},
 	});
 	function finishRun(reply: string, at = new Date()) {
@@ -113,6 +112,40 @@ function rig() {
 		texts,
 	};
 }
+
+test("an alert whose push the process did not live to send rings at the next start", async () => {
+	const r = rig();
+	const sent: string[] = [];
+	const start = () => openAppPush(r.store.db, {
+		auth: { has: () => true, resolve: () => Promise.resolve(JSON.stringify({ publicKey: "public", privateKey: "private" })) },
+		store: r.store,
+		subject: () => "mailto:goblin@example.test",
+		send: async (_subscription, payload) => {
+			sent.push(payload);
+			return { statusCode: 201, body: "", headers: {} };
+		},
+	});
+	const deliver = (push: ReturnType<typeof start>) =>
+		deliverProgramAlerts({ store: r.store, sources: r.sources, config: () => config, emitHistory: () => {}, push });
+	const first = start();
+	await first.register({ endpoint: "https://push.example.test/device", keys: { p256dh: "p", auth: "a" } }, null);
+	const chat = r.sideChat("own");
+	const { id } = r.freshRun(r.createProgram(chat.id).id, { status: "turn_failed" });
+	first.stop();
+	deliver(first);
+	expect(r.texts(chat.id)).toHaveLength(1);
+	expect(sent).toEqual([]);
+
+	const next = start();
+	deliver(next);
+	await waitUntil(() => sent.length === 1, "the push went out");
+	deliver(next);
+	await next.sendOwedNotices();
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toContain(`program-run:${id}`);
+	expect(r.texts(chat.id)).toHaveLength(1);
+	next.stop();
+});
 
 describe("a notice about a program, posted outside any run", () => {
 	const post = (r: ReturnType<typeof rig>, programId: number) =>
