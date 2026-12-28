@@ -58,7 +58,7 @@ describe("acp lent tools MCP server", () => {
 			expect(get.status).toBe(405);
 			expect(calls).toBe(0);
 		} finally {
-			await server.close();
+			server.close();
 		}
 	});
 
@@ -95,7 +95,7 @@ describe("acp lent tools MCP server", () => {
 			expect(body.result.tools[0]!.annotations).toEqual({ readOnlyHint: true });
 			expect(body.result.tools[0]!.inputSchema).toMatchObject({ type: "object" });
 		} finally {
-			await server.close();
+			server.close();
 		}
 	});
 
@@ -136,7 +136,7 @@ describe("acp lent tools MCP server", () => {
 			expect(okBody.result.content[0]!.text).toBe("echo:hi");
 			expect(calls).toBe(1);
 		} finally {
-			await server.close();
+			server.close();
 		}
 	});
 
@@ -153,7 +153,7 @@ describe("acp lent tools MCP server", () => {
 			}),
 		};
 		const server = openLentTools({ tools, convId: "c-acp" });
-		await server.close();
+		server.close();
 		let status: number | null = null;
 		let threw = false;
 		try {
@@ -190,7 +190,7 @@ describe("acp lent tools MCP server", () => {
 			};
 			expect(body.result.content[0]!.text).toBe("slow-ok");
 		} finally {
-			await server.close();
+			server.close();
 		}
 	}, 20_000);
 });

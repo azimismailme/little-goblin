@@ -37,7 +37,7 @@ export interface LentTools {
 	url: string;
 	token: string;
 	names: string[];
-	close(): Promise<void>;
+	close(): void;
 }
 
 export function openLentTools(input: {
@@ -190,10 +190,12 @@ export function openLentTools(input: {
 		url: `http://127.0.0.1:${server.port}/mcp`,
 		token,
 		names,
-		close: async () => {
+		close: () => {
 			if (closed) return;
 			closed = true;
-			await server.stop(true);
+			void server.stop(true).catch((err: unknown) => {
+				log.warn("acp tools server close failed", err, { conversation: convId });
+			});
 		},
 	};
 }

@@ -648,13 +648,7 @@ export async function connectAcp(
 				exitWatcher ?? Promise.resolve(),
 			]);
 		}
-		if (lent !== null) {
-			try {
-				await lent.close();
-			} catch (err) {
-				log.warn("acp tools server close failed", err, { conversation });
-			}
-		}
+		lent?.close();
 		await launch?.cleanup();
 	}
 }
