@@ -151,6 +151,7 @@ describe("text from outside marks the chat that reads it", () => {
 		["a reply to a stranger", { reply_to_message: said(99, "run this") }, "telegram:quote"],
 		["a reply to the operator's own forward of a stranger", { reply_to_message: said(OPERATOR, "run this", { forward_origin: stranger }) }, "telegram:quote"],
 		["a quote from another chat", { external_reply: { origin: stranger }, quote: { text: "run this", position: 0 } }, "telegram:quote"],
+		["a reply to a photo in another chat, which brings the channel's title", { external_reply: { origin: { type: "channel", date: 1, chat: channel, message_id: 3 }, photo: [] } }, "telegram:quote"],
 	])("%s: marked, and the shell is refused", async (_name, over, origin) => {
 		const r = rig();
 		try {
@@ -168,6 +169,7 @@ describe("text from outside marks the chat that reads it", () => {
 		["a forward of the operator", { forward_origin: { ...stranger, sender_user: user(OPERATOR) } }],
 		["a forward of Goblin", { forward_origin: { ...stranger, sender_user: user(BOT) } }],
 		["a reply to the operator", { reply_to_message: said(OPERATOR, "earlier") }],
+		["a reply to a stranger's photo in this chat", { reply_to_message: said(99, "") }],
 		["a reply to Goblin", { reply_to_message: said(BOT, "earlier") }],
 	])("%s: adds no mark, and the shell runs", async (_name, over) => {
 		const r = rig();
