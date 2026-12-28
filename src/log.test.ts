@@ -189,6 +189,19 @@ describe("rotation", () => {
 		expect(lines(target).map((l) => l.msg)).toEqual(["new"]);
 	});
 
+	test("a process that does not hold the home lock adds its line and never moves the file", () => {
+		const dir = tmpHome();
+		const target = join(dir, "goblin.log");
+		writeFileSync(target, `${JSON.stringify({ msg: "owner", pad: "x".repeat(1000) })}\n`);
+		setLogFile(target, null);
+		log.error("home lock refused");
+		expect(readdirSync(dir)).toEqual(["goblin.log"]);
+		expect(lines(target).map((l) => l.msg)).toEqual(["owner", "home lock refused"]);
+		setLogFile(target, limits);
+		log.info("home lock acquired");
+		expect(readdirSync(dir).sort()).toEqual(["goblin.log", "goblin.log.1"]);
+	});
+
 	test("a failed change keeps every line in the same file", () => {
 		const dir = tmpHome();
 		const target = join(dir, "goblin.log");

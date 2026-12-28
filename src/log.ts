@@ -40,10 +40,10 @@ export interface LogRotation {
 
 const MIB = 1024 * 1024;
 export const LOG_ROTATION: LogRotation = { maxBytes: 32 * MIB, keep: 4 };
-let rotation = LOG_ROTATION;
+let rotation: LogRotation | null = LOG_ROTATION;
 let rotationRetryAt = 0;
 
-export function setLogFile(path: string | null, limits: LogRotation = LOG_ROTATION): void {
+export function setLogFile(path: string | null, limits: LogRotation | null = LOG_ROTATION): void {
 	fileTarget = path;
 	rotation = limits;
 	rotationRetryAt = 0;
@@ -100,12 +100,13 @@ export function logFiles(path: string): string[] {
 }
 
 function rotateFor(target: string, line: string, now = Date.now()): void {
-	if (now < rotationRetryAt) return;
+	const limits = rotation;
+	if (limits === null || now < rotationRetryAt) return;
 	try {
 		const size = fileSize(target);
-		if (size === null || size === 0 || size + Buffer.byteLength(line) <= rotation.maxBytes) return;
+		if (size === null || size === 0 || size + Buffer.byteLength(line) <= limits.maxBytes) return;
 		let free = 1;
-		while (free < rotation.keep && fileSize(`${target}.${free}`) !== null) free++;
+		while (free < limits.keep && fileSize(`${target}.${free}`) !== null) free++;
 		for (let n = free; n > 1; n--) renameSync(`${target}.${n - 1}`, `${target}.${n}`);
 		renameSync(target, `${target}.1`);
 	} catch (err) {

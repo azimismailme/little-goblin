@@ -115,7 +115,7 @@ import { every, sleep } from "./timing.ts";
 
 // The file sink attaches before anything that can fail — boot errors
 // must land in goblin.log, not stderr against an empty log.
-setLogFile(paths.logFile());
+setLogFile(paths.logFile(), null);
 process.on("unhandledRejection", (reason: unknown) => {
 	log.error("unhandled rejection", reason);
 });
@@ -141,6 +141,7 @@ try {
 	log.error("home lock refused", err, { home });
 	process.exit(1);
 }
+setLogFile(paths.logFile());
 log.info("home lock acquired", { pid: process.pid, home });
 
 async function boot() {

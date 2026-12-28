@@ -457,6 +457,8 @@ journal rotation). The log level comes from config (`debug` | `info` |
 At 32 MiB the file becomes `goblin.log.1` and a new `goblin.log` starts.
 Four old files stay (`.1` is the newest); the oldest goes at the next change
 (decided by the operator, 2026-12-27: rotate by size, keep a few old files).
+Only the process that holds the home lock moves files; a second process that is
+refused adds its one line.
 The limits are `LOG_ROTATION` in [`src/log.ts`](../src/log.ts). The app's log
 page and the scripts here read the old files too. Follow the live file with
 `tail -F`, not `tail -f`, so the follow survives a change.
