@@ -1213,7 +1213,9 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		// The pump admits the wake's own event — an id-only dedup would
 		// have suppressed it behind the impostor's admission.
 		r.dispatcher.pump();
-		expect(r.runtime.isAdmitted(r.conv.id, claimed.messageId, claimed.historySeq!)).toBe(true);
+		const moved = r.wakes.get(claimed.wakeId)!;
+		expect(moved.historySeq!).toBeGreaterThan(claimed.historySeq!);
+		expect(r.runtime.isAdmitted(r.conv.id, moved.messageId, moved.historySeq!)).toBe(true);
 		laneHeld.resolve();
 		await r.runtime.shutdown();
 		r.store.close();

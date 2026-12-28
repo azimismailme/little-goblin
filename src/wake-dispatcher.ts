@@ -27,6 +27,7 @@ import { every } from "./timing.ts";
 import type { Runtime } from "./runtime.ts";
 import type { RunOwnershipHooks } from "./turn/run-ownership.ts";
 import type { TurnSink } from "./turn/sink.ts";
+import { withdrawnInputSeqs } from "./turn/withdrawn-input.ts";
 import type { JournalStatus, TurnJournal } from "./turn-journal.ts";
 import { isSelfWake } from "./self-wakes.ts";
 import type { SelfWakes } from "./self-wakes.ts";
@@ -39,8 +40,9 @@ export interface WakeDispatcherDeps {
 	runtime: Runtime;
 	// The wake turn's delivery sink — the composition's bell/delivery
 	// routing by channel, same as every headless submit.
-	sinkFor(conv: Conversation, trigger: Message): TurnSink;
+	sinkFor(conv: Conversation, trigger: Message, wake: WakeRecord): TurnSink;
 	selfWakes?: SelfWakes;
+	holds?(conv: Conversation, wake: WakeRecord): boolean;
 	// Pre-execution submit failures retry under bounded exponential
 	// backoff; the defaults are production-sized, tests inject smaller.
 	backoff?: { baseMs: number; capMs: number };
@@ -177,8 +179,8 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 
 	// The durable row when it exists: it carries the arrival stamp, and a
 	// steered trigger must render the bytes later requests replay.
-	function triggerOf(rec: WakeRecord): Message {
-		const stored = store.history(rec.conversationId).find((m) => m.id === rec.messageId);
+	function triggerOf(rec: WakeRecord, entries: readonly { seq: number; message: Message }[]): Message {
+		const stored = entries.find((e) => e.seq === rec.historySeq)?.message;
 		if (stored !== undefined) return stored;
 		return {
 			id: rec.messageId,
@@ -190,7 +192,8 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 
 	// The submit half — claimed wakes only: the trigger is already
 	// durable history, so admission is submitPersisted, never submit.
-	function submit(rec: WakeRecord): void {
+	function submit(claimed: WakeRecord): void {
+		let rec = claimed;
 		if (unlinked.has(rec.wakeId)) {
 			log.warn("wake submit fenced — ownership link never persisted", {
 				wake: rec.wakeId,
@@ -226,12 +229,30 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			});
 			return;
 		}
-		if (rec.kind !== "task-secret") runtime.markOutside(conv.id, ["wake"]);
-		const trigger = triggerOf(rec);
+		const entries = store.historyDetail(conv.id);
+		if (withdrawnInputSeqs(entries).has(rec.historySeq)) {
+			closeUnlinked(rec.wakeId, "withdrawn before its turn started");
+			return;
+		}
+		if (deps.holds?.(conv, rec) === true) {
+			log.debug("wake submit held — its channel is unavailable", {
+				wake: rec.wakeId,
+				conversation: rec.conversationId,
+			});
+			return;
+		}
+		const own = rec.historySeq;
+		const waiting = new Set(wakes.waitingSeqs(conv.id));
+		if (entries.some((e) => e.seq > own && e.message.role === "user" && !waiting.has(e.seq))) {
+			rec = wakes.moveToEnd(rec.wakeId);
+		}
+		if (rec.historySeq === null) return;
+		if (rec.kind !== "task-secret" && rec.kind !== "program") runtime.markOutside(conv.id, ["wake"]);
+		const trigger = triggerOf(claimed, entries);
 		const admitted = runtime.submitPersisted(
 			conv,
 			trigger,
-			deps.sinkFor(conv, trigger),
+			deps.sinkFor(conv, trigger, rec),
 			rec.historySeq,
 		);
 		if (!admitted) {
@@ -411,6 +432,15 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 		},
 
 		hooks: {
+			waitingSeqs(conversationId) {
+				try {
+					const fenced = new Set([...unlinked.keys()].map((id) => wakes.get(id)?.historySeq));
+					return wakes.waitingSeqs(conversationId).filter((seq) => !fenced.has(seq));
+				} catch (err) {
+					log.error("wake dispatch waiting inputs failed", err, { conversation: conversationId });
+					return [];
+				}
+			},
 			begin(e) {
 				guard("run begin", () => {
 					for (const from of e.inheritFrom ?? []) {

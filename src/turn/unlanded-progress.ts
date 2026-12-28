@@ -367,11 +367,17 @@ export function appendUnstartedInterruption(
 ): BootRing | null {
 	const conv = store.get(conversationId);
 	if (conv === null || channelOf(conv.id) !== "app" || conv.agentType !== null) return null;
-	const withdrawn = withdrawnInputSeqs(store.historyDetail(conv.id));
-	const inputSeqs = unstartedSeqs.filter((seq) => !withdrawn.has(seq));
+	const entries = store.historyDetail(conv.id);
+	const withdrawn = withdrawnInputSeqs(entries);
+	const recorded = Math.max(
+		0,
+		...entries.flatMap((entry) =>
+			recordedRunSchema.safeParse(entry.message.metadata).data?.unlanded.runId === "" ? [entry.anchorSeq ?? entry.seq] : [],
+		),
+	);
+	const inputSeqs = unstartedSeqs.filter((seq) => seq > recorded && !withdrawn.has(seq));
 	if (inputSeqs.length === 0) return null;
 	const anchorSeq = Math.max(...inputSeqs);
-	if (hasOutcome(store, conv.id, anchorSeq)) return null;
 	const event = unlandedProgressEvent(null, { kind: "interrupted", runId: "", reply: null });
 	const [recordSeq] = store.append(conv.id, [event], { anchorSeq });
 	const ring = !keepsItsOwnNotice(store, conv, inputSeqs);

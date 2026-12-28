@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { checkInjection, verdictLine } from "./injection.ts";
 import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
@@ -14,6 +14,7 @@ import type { Program, ProgramsStore } from "./programs.ts";
 import { programChatOnRecord } from "./program-alerts.ts";
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
+import type { Message } from "./message.ts";
 import { appAddress } from "./conversation-address.ts";
 import { formatArrival } from "./message-context.ts";
 import { localTime } from "./local-time.ts";
@@ -22,6 +23,7 @@ import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
 import type { SourceStore } from "./sources.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
+import type { FiredProgram, WakeStore } from "./wake-store.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
 import { after, every } from "./timing.ts";
 import type { Timer } from "./timing.ts";
@@ -29,6 +31,7 @@ import type { Timer } from "./timing.ts";
 export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
 	sources?: SourceStore;
+	wakes?: Pick<WakeStore, "recordAppended">;
 	flushScheduleAlerts?(): void;
 	flushReminders?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
@@ -496,7 +499,7 @@ export async function fireMail(
 		}
 		return;
 	}
-	const landed = fireProgram(deps, admitted, "mail", event, now);
+	const landed = fireProgram(deps, admitted, "mail", event, now, undefined, undefined, undefined, mailKey(hits));
 	if (!landed) {
 		log.error("mail fire did not land — checkpoint held, matches retry next poll", undefined, {
 			program: program.id,
@@ -538,6 +541,10 @@ export async function fireMail(
 		name: program.name,
 		matches: hits.length,
 	});
+}
+
+function mailKey(hits: readonly MailHit[]): string {
+	return createHash("sha256").update(JSON.stringify(hits.map((h) => h.id))).digest("hex");
 }
 
 // Appends the verdict line the goblin-mail wrapper prints. No gate =
@@ -639,6 +646,7 @@ function fireProgram(
 	scheduledFor?: Date,
 	decorateSink?: (base: TurnSink, conv: Conversation) => TurnSink,
 	runId?: number,
+	eventKey: string = randomUUID(),
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
 	const scheduleAppRun =
@@ -688,11 +696,15 @@ function fireProgram(
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
 	// sees it — every other member delegates through the prototype.
+	const { wakes } = deps;
 	const firing: WakeDeps = {
 		...deps,
+		...(trigger === "schedule" || wakes === undefined
+			? {}
+			: { land: (conv: Conversation, message: Message) => landEvent(deps.store, wakes, program, trigger, eventKey, conv, message) }),
 		runtime: sinkDecoratingRuntime(deps.runtime, (sink, conv) => {
 			const decorated = decorateSink?.(sink, conv) ?? sink;
-			decorated.withdrawn = () => withdrawnFire(deps, program);
+			decorated.withdrawn = () => withdrawnFire(deps.programs, program);
 			return decorated;
 		}),
 	};
@@ -709,8 +721,36 @@ function fireProgram(
 	return landed;
 }
 
-function withdrawnFire(deps: SchedulerDeps, program: Program): string | null {
-	const current = deps.programs.get(program.id);
+function landEvent(
+	store: SchedulerDeps["store"],
+	wakes: NonNullable<SchedulerDeps["wakes"]>,
+	program: Program,
+	trigger: ProgramTrigger,
+	eventKey: string,
+	conv: Conversation,
+	message: Message,
+): number | null {
+	const landed = wakes.recordAppended(
+		{
+			sourceKey: `program:${program.id}:${trigger}:${eventKey}`,
+			conversationId: conv.id,
+			kind: "program",
+			text: message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+			facts: { program: { id: program.id, name: program.name } },
+			origin: trigger,
+			replay: true,
+		},
+		message.id,
+		() => void store.append(conv.id, [message]),
+	);
+	if (landed === null) {
+		log.warn("program event already accepted — not run again", { program: program.id, trigger, conversation: conv.id });
+	}
+	return landed?.historySeq ?? null;
+}
+
+export function withdrawnFire(programs: Pick<ProgramsStore, "get">, program: FiredProgram): string | null {
+	const current = programs.get(program.id);
 	if (current?.enabled === true) return null;
 	const what = current === null ? "deleted" : "paused";
 	return `Not run: program "${program.name}" was ${what} before its turn started. Do not run that request.`;
@@ -732,6 +772,8 @@ function sinkDecoratingRuntime(
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the object inherits every member from runtime
 	const shim = Object.create(runtime) as Runtime;
 	shim.submit = (conv, message, sink) => runtime.submit(conv, message, decorate(sink, conv));
+	shim.submitPersisted = (conv, message, sink, seq) =>
+		runtime.submitPersisted(conv, message, decorate(sink, conv), seq);
 	return shim;
 }
 

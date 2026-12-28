@@ -568,6 +568,12 @@ export class Runtime {
 		return input.message;
 	}
 
+	private waitingSeqs(convId: string, turns: readonly QueuedTurn[]): Set<number> {
+		const waiting = new Set(this.getMount().runOwnership?.waitingSeqs?.(convId));
+		for (const turn of turns) if (turn.seq !== null) waiting.delete(turn.seq);
+		return waiting.union(this.lanes.pendingSeqs(convId));
+	}
+
 	isAdmitted(conversationId: string, messageId: string, eventSeq?: number): boolean {
 		return this.lanes.isAdmitted(conversationId, messageId, eventSeq);
 	}
@@ -1253,7 +1259,7 @@ export class Runtime {
 						void Promise.all(this.dropWithdrawn(convId));
 						return [];
 					},
-					pendingSeqs: () => this.lanes.pendingSeqs(convId),
+					pendingSeqs: () => this.waitingSeqs(convId, turns),
 					ownedInputSeqs: () => new Set(turns.map(queuedSeq)),
 					modelEntries: () => store.modelEntries(convId),
 					now: Date.now,
