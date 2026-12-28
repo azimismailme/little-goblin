@@ -160,6 +160,12 @@ Rulings:
   skip through the scan, advance, log once; a skip is not a run, and
   occurrences skipped while disabled are skipped, not owed (re-enable
   recomputes from now).
+  A schedule can be faster than its own runs. Then at most one run of the
+  program waits: the newest due one, held on the row until the running one
+  ends. Occurrences it replaces are skipped, logged and stamped on the
+  program ("last skip"). While a run still waits behind other work in its
+  chat, a new occurrence is skipped at once. A retry that comes due while a
+  newer run is open is dropped (decided by the operator, 2026-12-27).
   Submit first, then the run-mark — a landed message is history even if
   the turn never ran; a throwing submit never landed: deliver the
   error, mark anyway — one attempt per occurrence. A failed run-mark

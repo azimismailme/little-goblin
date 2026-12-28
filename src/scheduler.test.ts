@@ -434,6 +434,7 @@ describe("scheduler", () => {
 		const recovered = h.deps.programs.get(program.id)!;
 		expect(recovered.lastRun).not.toBeNull();
 		expect(new Date(recovered.nextRun!).getTime()).toBeGreaterThan(scanAt.getTime());
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
 		fireScheduled(deps, recovered, new Date(recovered.nextRun!));
 		expect(h.submitted).toHaveLength(2);
 		await closeSinks(h);
@@ -546,6 +547,7 @@ describe("scheduler", () => {
 			{ enabled: true },
 			new Date("2026-09-21T09:00:00"),
 		)!;
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
 		const fireAt = new Date(reEnabled.nextRun!);
 		fireScheduled(deps, h.deps.programs.get(program.id)!, fireAt);
 		expect(h.submitted).toHaveLength(2);
@@ -592,6 +594,7 @@ describe("scheduler", () => {
 		try {
 			// The row is due again on its new occurrence: the stale fence
 			// drops instead of writing the old cursor over the new schedule.
+			await h.submitted[0]!.sink.onDone({ kind: "completed" });
 			const fireAt = new Date(edited.nextRun!);
 			fireScheduled(deps, h.deps.programs.get(program.id)!, fireAt);
 			expect(h.submitted).toHaveLength(2);
@@ -604,6 +607,7 @@ describe("scheduler", () => {
 			// retried, never refired.
 			const nextDue = new Date(h.deps.programs.get(program.id)!.nextRun!);
 			failing = true;
+			await h.submitted[1]!.sink.onDone({ kind: "completed" });
 			fireScheduled(deps, h.deps.programs.get(program.id)!, nextDue);
 			expect(h.submitted).toHaveLength(3);
 			fireScheduled(deps, h.deps.programs.get(program.id)!, new Date(nextDue.getTime() + 30_000));
@@ -729,6 +733,92 @@ describe("scheduler", () => {
 	// The due query runs from a synchronous interval callback: a throw
 	// there is an uncaught exception (exit 1) and, five seconds later, the
 	// same throw on the restart's boot scan — a crash loop on one bad read.
+	describe("a schedule faster than its runs", () => {
+		const minute = (n: number) => new Date(Date.UTC(2026, 8, 20, 10, n, 5));
+		const overlapping = (h: Harness, runMode: "chat" | "fresh") => {
+			const pinned = h.store.resolve(appAddress("overlap"), "/w");
+			const program = h.deps.programs.create(
+				{ name: "busy", cron: "* * * * *", charter: "look", address: { target: pinned.id }, runMode },
+				new Date(Date.UTC(2026, 8, 20, 10, 0, 30)),
+			);
+			const fireAt = (n: number) => {
+				const fresh = h.deps.programs.get(program.id)!;
+				if (Date.parse(fresh.nextRun!) <= minute(n).getTime()) fireScheduled(h.deps, fresh, minute(n));
+			};
+			return { program, fireAt };
+		};
+
+		test.each(["chat", "fresh"] as const)(
+			"in %s mode one run waits for the running one and the rest are skipped",
+			async (runMode) => {
+				const h = harness();
+				const { program, fireAt } = overlapping(h, runMode);
+				fireAt(1);
+				h.submitted[0]!.sink.setAuthorityCheck?.(() => true);
+				fireAt(2);
+				expect(h.deps.programs.get(program.id)!.lastSkippedAt).toBeNull();
+				for (let n = 3; n <= 9; n++) fireAt(n);
+				expect(h.submitted).toHaveLength(1);
+				expect(h.deps.programs.get(program.id)).toMatchObject({
+					lastSkippedAt: minute(9).toISOString(),
+					lastSkipReason: "the previous run had not finished",
+				});
+				await h.submitted[0]!.sink.onDone({ kind: "completed" });
+				fireAt(9);
+				fireAt(9);
+				expect(h.submitted).toHaveLength(2);
+				expect(h.deps.programs.runs.latest(program.id)!.scheduledFor).toBe("2026-09-20T10:09:00.000Z");
+				await h.submitted[1]!.sink.onDone({ kind: "completed" });
+			},
+		);
+
+		test("while a run waits behind other work in its chat, later ones are skipped, not owed", async () => {
+			const h = harness();
+			const { program, fireAt } = overlapping(h, "chat");
+			fireAt(1);
+			for (let n = 2; n <= 5; n++) fireAt(n);
+			expect(h.submitted).toHaveLength(1);
+			expect(h.deps.programs.get(program.id)).toMatchObject({
+				nextRun: "2026-09-20T10:06:00.000Z",
+				lastSkipReason: "the previous run had not finished",
+			});
+			await h.submitted[0]!.sink.onDone({ kind: "completed" });
+			fireAt(5);
+			expect(h.submitted).toHaveLength(1);
+			fireAt(6);
+			expect(h.submitted).toHaveLength(2);
+			await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		});
+
+		test.each([
+			{ kind: "error", message: "boom" },
+			{ kind: "fenced" },
+			{ kind: "fenced", withdrawn: true },
+		] satisfies TurnDone[])("a run that ends as %o lets the next one start", async (done) => {
+			const h = harness();
+			const { fireAt } = overlapping(h, "fresh");
+			fireAt(1);
+			await h.submitted[0]!.sink.onDone(done);
+			fireAt(2);
+			expect(h.submitted).toHaveLength(2);
+			await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		});
+
+		test("a run that never landed does not block the next one", async () => {
+			const h = harness();
+			const { fireAt } = overlapping(h, "chat");
+			const submit = h.deps.runtime.submit;
+			h.deps.runtime.submit = () => {
+				throw new Error("db locked");
+			};
+			fireAt(1);
+			h.deps.runtime.submit = submit;
+			fireAt(2);
+			expect(h.submitted).toHaveLength(1);
+			await h.submitted[0]!.sink.onDone({ kind: "completed" });
+		});
+	});
+
 	test("a throwing due() is an error line, not an uncaught exception", () => {
 		const h = harness();
 		const programs = h.deps.programs;
@@ -1751,10 +1841,28 @@ describe("schedule fire retry ladder", () => {
 		// not per program: the second fire must not cancel the first.
 		const second = h.deps.programs.get(program.id)!;
 		const now2 = new Date(new Date(second.nextRun!).getTime() + 500);
-		fireScheduled(h.deps, second, now2, { retryDelaysMs: DELAYS });
+		fireScheduled(h.deps, second, now2, { retryDelaysMs: [200] });
 		await h.submitted[1]!.sink.onDone(transientDone);
-		await waitUntil(() => h.submitted.length >= 4, "submit #4 lands");
+		await waitUntil(() => h.submitted.length >= 3, "the first occurrence's retry lands");
+		await h.submitted[2]!.sink.onDone({ kind: "completed" });
+		await waitUntil(() => h.submitted.length >= 4, "the second occurrence's retry lands");
 		expect(h.submitted).toHaveLength(4);
+	});
+
+	test("a retry that comes due while a newer run is open is dropped, not run beside it", async () => {
+		const h = harness();
+		const program = ladderProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
+		const first = h.deps.programs.runs.latest(program.id)!;
+		await h.submitted[0]!.sink.onDone(transientDone);
+		const second = h.deps.programs.get(program.id)!;
+		fireScheduled(h.deps, second, new Date(second.nextRun!));
+		await waitUntil(
+			() => h.deps.programs.runs.get(first.id)!.status === "turn_failed",
+			"the first occurrence ends",
+		);
+		expect(h.submitted).toHaveLength(2);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
 	});
 
 	test("a retry-time storage failure logs and leaves the process alive", async () => {

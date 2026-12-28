@@ -147,6 +147,69 @@ function ladderFor(deps: SchedulerDeps): RetryLadder {
 	return ladder;
 }
 
+interface OpenRuns {
+	runs: Map<number, "waiting" | "running">;
+	heldFor: number | null;
+}
+
+const OVERLAP_SKIP = "the previous run had not finished";
+
+const openRuns = new WeakMap<ProgramsStore, Map<number, OpenRuns>>();
+
+function openRunsOf(deps: SchedulerDeps, programId: number): OpenRuns {
+	let programs = openRuns.get(deps.programs);
+	if (programs === undefined) {
+		programs = new Map();
+		openRuns.set(deps.programs, programs);
+	}
+	let open = programs.get(programId);
+	if (open === undefined) {
+		open = { runs: new Map(), heldFor: null };
+		programs.set(programId, open);
+	}
+	return open;
+}
+
+function closeRun(deps: SchedulerDeps, programId: number, runId: number): void {
+	const open = openRunsOf(deps, programId);
+	open.runs.delete(runId);
+	if (open.runs.size === 0 && open.heldFor === null) openRuns.get(deps.programs)?.delete(programId);
+}
+
+function heldByOpenRun(deps: SchedulerDeps, program: Program, scheduledFor: Date, now: Date): boolean {
+	const open = openRunsOf(deps, program.id);
+	if (open.runs.size === 0) {
+		openRuns.get(deps.programs)?.delete(program.id);
+		return false;
+	}
+	const fields = {
+		program: program.id,
+		name: program.name,
+		scheduledFor: scheduledFor.toISOString(),
+		openRuns: [...open.runs.keys()],
+	};
+	if ([...open.runs.values()].includes("waiting")) {
+		const nextRun = deps.programs.advancePastDue(program.id, now);
+		deps.programs.markSkipped(program.id, now, OVERLAP_SKIP);
+		open.heldFor = null;
+		log.warn("program skipped — an earlier run still waits to start", { ...fields, nextRun });
+		return true;
+	}
+	if (open.heldFor === scheduledFor.getTime()) return true;
+	const replaced = open.heldFor !== null || program.nextRun !== scheduledFor.toISOString();
+	open.heldFor = scheduledFor.getTime();
+	if (replaced) {
+		deps.programs.markSkipped(program.id, now, OVERLAP_SKIP);
+		log.warn("program skipped — only the newest due run waits for the running one", {
+			...fields,
+			firstMissedAt: program.nextRun,
+		});
+	} else {
+		log.info("program waits — its previous run is still going", fields);
+	}
+	return true;
+}
+
 interface PendingCursorWrite {
 	/** The fenced occurrence — the due row's next_run at fire time. */
 	nextRun: string;
@@ -256,6 +319,7 @@ export function fireScheduled(
 		});
 	}
 	const scheduledFor = latestFireAtOrBefore(program.cron, new Date(program.nextRun), now);
+	if (heldByOpenRun(deps, program, scheduledFor, now)) return;
 	const lateMs = Math.max(0, now.getTime() - scheduledFor.getTime());
 	const graceMinutes = program.maxLatenessMinutes;
 	const runId = deps.programs.runs.start(program.id, scheduledFor, now);
@@ -683,12 +747,14 @@ function attemptSchedule(
 	let submitted = false;
 	let decorated = false;
 	const decorate = scheduleRetrySink(deps, program, scheduledFor, delays, attempt, runId);
+	openRunsOf(deps, program.id).runs.set(runId, "waiting");
 	try {
 		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink, conv) => {
 			decorated = true;
 			return decorate(sink, conv);
 		}, runId) && decorated;
 	} finally {
+		if (!submitted) closeRun(deps, program.id, runId);
 		deps.programs.runs.finish(runId, submitted ? "submitted" : "submit_failed", now);
 	}
 }
@@ -715,6 +781,11 @@ function scheduleRetrySink(
 		const wrappedCallbacks = {
 			...base,
 			scheduledRunId: runId,
+			setAuthorityCheck: (...check: Parameters<NonNullable<TurnSink["setAuthorityCheck"]>>) => {
+				const open = openRunsOf(deps, program.id).runs;
+				if (open.has(runId)) open.set(runId, "running");
+				base.setAuthorityCheck?.(...check);
+			},
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
 				if (afterReport === null) {
@@ -746,6 +817,7 @@ function scheduleRetrySink(
 			},
 			onDone: (done: TurnDone) => {
 				const output = sawModelOutput;
+				closeRun(deps, program.id, runId);
 				// The base still receives the terminal status — its ordinary
 				// error notice is what the operator sees whether or not a
 				// retry follows; a notice that throws must not cost the rung.
@@ -889,6 +961,18 @@ function refire(
 	if (!fresh.enabled) {
 		log.info("schedule fire retry dropped — program disabled", { program: id, name });
 		deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
+		return;
+	}
+	const open = openRuns.get(deps.programs)?.get(id);
+	if (open !== undefined && open.runs.size > 0) {
+		log.warn("schedule fire retry dropped — a newer run of the program is open", {
+			program: id,
+			name,
+			run: runId,
+			openRuns: [...open.runs.keys()],
+		});
+		deps.programs.markSkipped(id, wallClock(deps), OVERLAP_SKIP);
+		deps.programs.runs.finish(runId, "turn_failed", wallClock(deps));
 		return;
 	}
 	attemptSchedule(deps, fresh, scheduledFor, new Date(), delays, attempt, runId);
