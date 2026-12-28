@@ -218,6 +218,19 @@ describe("a chat that wakes itself", () => {
 		expect(r.asks.listOpen(r.conv.id)).toEqual([]);
 	});
 
+	test("a watch loop left in an older Telegram conversation still stops at the limit", async () => {
+		const r = rig({ kind: "dm", chatId: 1 });
+		r.delivery.wakeDeps.delivery = () => new HeadlessSink();
+		r.onTurn(() => r.follow());
+		r.follow();
+		await r.minutes(3);
+		const next = r.store.rollDm(1, "/w");
+		r.say("hello", undefined, next.id);
+		await r.minutes(SELF_WAKE_LIMIT + 20);
+		expect(r.turns).toHaveLength(3 + SELF_WAKE_LIMIT);
+		expect(r.asks.listOpen(r.conv.id)).toHaveLength(1);
+	});
+
 	test("a Telegram chat gets the question as a message", () => {
 		const r = rig({ kind: "dm", chatId: 1 });
 		const sent: string[] = [];
