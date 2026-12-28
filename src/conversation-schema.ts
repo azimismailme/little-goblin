@@ -100,7 +100,10 @@ function addProgramHome(db: Database): void {
 				SELECT p.target FROM program_runs r JOIN programs p ON p.id = r.program_id
 				WHERE r.id = conversations.program_run_id
 			) WHERE program_run_id IS NOT NULL`).changes;
-		log.info("run chats linked to their program's chat", { runs: linked });
+		const excluded = db.run(`UPDATE conversations SET memory_excluded = 1
+			WHERE memory_excluded = 0
+			AND program_home IN (SELECT id FROM conversations WHERE memory_excluded = 1)`).changes;
+		log.info("run chats linked to their program's chat", { runs: linked, excluded });
 	})();
 }
 

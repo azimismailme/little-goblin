@@ -2131,6 +2131,24 @@ describe("fresh program runs", () => {
 		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
 	});
 
+	test("the upgrade takes older runs out of search when their chat already had memory off", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		const other = h.deps.programs.create(
+			{ name: "other", cron: "* * * * *", charter: "c", address: { target: h.store.resolve(appAddress("elsewhere"), "/w").id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		await ranAbout(h, program, "zanzibar");
+		await ranAbout(h, other, "madagascar");
+		h.store.db.run("ALTER TABLE conversations DROP COLUMN program_home");
+		h.store.db.run("UPDATE conversations SET memory_excluded = 1 WHERE id = ?", [pinned.id]);
+		expect(h.store.searchHistory("zanzibar", 10)).toHaveLength(1);
+
+		ensureConversationSchema(h.store.db);
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		expect(h.store.searchHistory("madagascar", 10)).toHaveLength(1);
+	});
+
 	test.each([
 		["the pinned chat", true],
 		["only the newer roll", false],

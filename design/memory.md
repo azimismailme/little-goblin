@@ -495,7 +495,8 @@ ineligible, and an interrupted run without its admission decision fails
 closed. Turning memory off in a chat also turns it off in the run chats its
 programs already made, so they leave `history_search`, and cancels their
 waiting saves. Turning it on again leaves those run chats off; each has its
-own switch. Text the memory service already keeps is not recalled (operator,
+own switch. The upgrade that adds this rule applies it once to chats that
+already had memory off. Text the memory service already keeps is not recalled (operator,
 2026-12-27, #1349). See `src/memory/` and the turn and compaction tests for the
 enforcement details.
 

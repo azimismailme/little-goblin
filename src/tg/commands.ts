@@ -204,7 +204,10 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				// A flag write, not a settings change: no epoch bump — a
 				// running turn finishes, its retention refused at the gate.
 				deps.store.setMeta(conv.id, { memoryExcluded: true });
-				const cancelled = mem.queue.cancelConversation(conv.id);
+				let cancelled = 0;
+				for (const chat of [conv.id, ...deps.store.programRunChats(conv.id)]) {
+					cancelled += mem.queue.cancelConversation(chat);
+				}
 				log.info("memory excluded", { conversation: conv.id, cancelled });
 				reply(
 					deps,
