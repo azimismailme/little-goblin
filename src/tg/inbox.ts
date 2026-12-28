@@ -29,6 +29,7 @@ const payloadSchema = z.strictObject({
 	text: z.string(),
 	media: mediaSchema.nullable(),
 	mediaError: z.string().nullable(),
+	outside: z.array(z.string()).optional(),
 	quoted: z
 		.strictObject({
 			messageId: idSchema,
@@ -54,6 +55,7 @@ export interface InboxPayload {
 	text: string;
 	media: IncomingMedia | null;
 	mediaError: string | null;
+	outside?: string[] | undefined;
 	quoted?:
 		| {
 				messageId: number;

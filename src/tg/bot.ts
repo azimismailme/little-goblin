@@ -75,6 +75,7 @@ export async function createBot(
 		apiRoot,
 		token,
 		botUsername: bot.botInfo.username,
+		botUserId: bot.botInfo.id,
 		titleAttempts: new Set<string>(),
 	};
 	const intake = new Map<string, Promise<void>>();

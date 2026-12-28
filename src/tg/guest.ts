@@ -18,6 +18,7 @@ import type { Timer } from '../timing.ts';
 import { withTimeout } from "./deadline.ts";
 import { isMessageGoneError, isNotModifiedError } from "./delivery-errors.ts";
 import { makeDeliverySink } from "./delivery.ts";
+import { outsideTextOrigins } from "./outside-text.ts";
 import { sendRefusal } from "./refusals.ts";
 import { messageText } from "./rich-text.ts";
 import { isObject } from "../narrow.ts";
@@ -510,6 +511,7 @@ export async function handleGuestUpdate(
 			return;
 		}
 
+		markSummonedText(env, conv.id, msg);
 		const admitted = env.runtime.submit(
 			conv,
 			summonMessage(msg),
@@ -529,6 +531,16 @@ export async function handleGuestUpdate(
 			admitted,
 		});
 	});
+}
+
+function markSummonedText(env: GuestEnv, conversationId: string, msg: Message): void {
+	const outside = outsideTextOrigins(
+		msg,
+		msg.reply_to_message,
+		env.configRef.current.operators,
+		env.botUserId,
+	);
+	if (outside.length > 0) env.runtime.markOutside(conversationId, outside);
 }
 
 export async function routeMemberGuestMessage(
@@ -590,6 +602,7 @@ export async function routeMemberGuestMessage(
 		{ ...conv, threadId: msg.message_thread_id ?? null },
 		{ replyTo: msg.message_id },
 	);
+	markSummonedText(env, conv.id, msg);
 	const admitted = env.runtime.submit(conv, summonMessage(msg), {
 		...sink,
 		onDone(done) {
