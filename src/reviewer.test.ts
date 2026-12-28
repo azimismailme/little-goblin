@@ -30,7 +30,7 @@ import {
 import { buildGateState } from "./reviewer-gate.ts";
 import { confineTools, reviewTools, stagingRoot } from "./reviewer-staging.ts";
 import { Reviewer, type ReviewerDeps } from "./reviewer.ts";
-import { deferred, tmpDir, waitUntil } from "./testkit.ts";
+import { deferred, nextTurn, tmpDir, waitUntil } from "./testkit.ts";
 
 afterEach(() => {
 	setLogFile(null);
@@ -1665,6 +1665,12 @@ describe("review queue", () => {
 		const held = new Promise<void>((r) => {
 			release = r;
 		});
+		let started = 0;
+		const reviewModel = deps.reviewModel;
+		deps.reviewModel = (conv) => {
+			started++;
+			return reviewModel(conv);
+		};
 		const reviewer = new Reviewer(deps);
 		const instantGate = deps.gate;
 		deps.gate = {
@@ -1676,7 +1682,8 @@ describe("review queue", () => {
 		const first = reviewer.considerTurn(turn({ turnSeq: 1, operatorTexts: ["FIRST"] }));
 		deps.gate = instantGate;
 		const second = reviewer.considerTurn(turn({ turnSeq: 2, operatorTexts: ["SECOND"] }));
-		await Bun.sleep(20);
+		await nextTurn();
+		expect(started).toBe(0);
 		expect(prompts).toEqual([]);
 		release();
 		await Promise.all([first, second]);
@@ -1720,7 +1727,7 @@ describe("review queue", () => {
 		const p2 = reviewer.considerTurn(turn({ turnSeq: 2 }));
 		await waitUntil(() => parked, "review parks");
 		expect(parked).toBe(true);
-		await Bun.sleep(20);
+		await nextTurn();
 		expect(events).toEqual(["review 1 started"]);
 		release();
 		await p1;
@@ -1798,16 +1805,20 @@ describe("review queue", () => {
 		});
 		// One shared fake: its first doGenerate parks until released, so
 		// review 1 runs (parked) while the others queue.
+		const atModel = deferred<void>();
 		deps.reviewModel = async () => ({
 			ref: "fake/park",
-			model: fakeReviewModel([{ text: "done" }], () => parked, prompts),
+			model: fakeReviewModel([{ text: "done" }], () => {
+				atModel.resolve();
+				return parked;
+			}, prompts),
 		});
 		const reviewer = new Reviewer(deps);
 		const p1 = reviewer.considerTurn(turn({ turnSeq: 1, operatorTexts: ["ONE"] }));
-		await Bun.sleep(30); // review 1 in-flight at its model call
+		await atModel.promise;
 		// seq 5's gate is instant — it enqueues FIRST.
 		const p5 = reviewer.considerTurn(turn({ turnSeq: 5, operatorTexts: ["FIVE"] }));
-		await Bun.sleep(30);
+		await nextTurn();
 		// seq 3's gate is held, then released — it enqueues SECOND,
 		// after 5, despite completing earlier.
 		let releaseGate!: () => void;
@@ -1821,9 +1832,9 @@ describe("review queue", () => {
 			},
 		};
 		const p3 = reviewer.considerTurn(turn({ turnSeq: 3, operatorTexts: ["THREE"] }));
-		await Bun.sleep(20);
+		await nextTurn();
 		releaseGate();
-		await Bun.sleep(30); // 3 is queued behind 5 by arrival
+		await nextTurn(); // 3 is queued behind 5 by arrival
 		releasePark();
 		await Promise.all([p1, p3, p5]);
 		// Execution order: ONE (already running), then THREE (earlier
@@ -1976,7 +1987,7 @@ describe("/stop cancellation", () => {
 		deps.gate = instantGate;
 		const second = reviewer.considerTurn(turn({ conversationId: "dm:2", turnSeq: 2 }));
 		const third = reviewer.considerTurn(turn({ conversationId: "dm:3", turnSeq: 3 }));
-		await Bun.sleep(10);
+		await nextTurn();
 		expect(reviewer.cancelAllReviews()).toBe(3);
 		release();
 		await Promise.all([first, second, third]);
@@ -2105,6 +2116,7 @@ describe("/stop cancellation", () => {
 	});
 	test("queued reviews are dropped and the in-flight one aborts — staging discarded, live untouched", async () => {
 		const h = harness();
+		const atStep = deferred<void>();
 		const logFile = join(h.workspace, "goblin.log");
 		setLogFile(logFile);
 		let release!: () => void;
@@ -2132,7 +2144,10 @@ describe("/stop cancellation", () => {
 							},
 							{ text: "saved" },
 						],
-						() => park,
+						() => {
+							atStep.resolve();
+							return park;
+						},
 					),
 				};
 			}
@@ -2140,10 +2155,9 @@ describe("/stop cancellation", () => {
 		};
 		const reviewer = new Reviewer(deps);
 		const p1 = reviewer.considerTurn(turn({ turnSeq: 1 }));
-		await waitUntil(() => resolves >= 1, "resolution lands");
-		await Bun.sleep(20); // review 1 in-flight at its write step
+		await atStep.promise;
 		const p2 = reviewer.considerTurn(turn({ turnSeq: 2 }));
-		await Bun.sleep(20); // review 2 queued behind the parked one
+		await nextTurn(); // review 2 queued behind the parked one
 		expect(reviewer.cancelReviews("dm:1")).toBe(2);
 		release();
 		await p1; // cancelled — resolves, not rejects
@@ -2168,6 +2182,7 @@ describe("/stop cancellation", () => {
 
 	test("cancelling one conversation leaves another's reviews alone", async () => {
 		const h = harness();
+		const atModel = deferred<void>();
 		let release!: () => void;
 		const park = new Promise<void>((r) => {
 			release = r;
@@ -2175,11 +2190,14 @@ describe("/stop cancellation", () => {
 		const deps = h.depsFor({ nouls: { correction: 0.9, procedure: 0.9 } });
 		deps.reviewModel = async () => ({
 			ref: "fake/hang",
-			model: fakeReviewModel([{ text: "idle" }], () => park),
+			model: fakeReviewModel([{ text: "idle" }], () => {
+				atModel.resolve();
+				return park;
+			}),
 		});
 		const reviewer = new Reviewer(deps);
 		const p1 = reviewer.considerTurn(turn({ conversationId: "dm:1", turnSeq: 1 }));
-		await Bun.sleep(50); // review in-flight, parked
+		await atModel.promise;
 		expect(reviewer.cancelReviews("dm:99")).toBe(0);
 		release();
 		await p1;

@@ -31,7 +31,7 @@ import {
 	type SchedulerDeps,
 } from "./scheduler.ts";
 import { System1Error } from "./system1.ts";
-import { deferred, HeadlessSink, sleep, useHome, waitUntil } from "./testkit.ts";
+import { deferred, fakeTimers, HeadlessSink, useHome, waitUntil } from "./testkit.ts";
 
 let dirs: string[] = [];
 function tmpdirPath(): string {
@@ -215,6 +215,7 @@ describe("scoredMailEvent", () => {
 
 describe("scheduler", () => {
 	test("the ticker scans on its interval and stops scanning once stopped", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		let scans = 0;
 		const programs = h.deps.programs;
@@ -227,13 +228,13 @@ describe("scheduler", () => {
 		} as ProgramsStore;
 		const scheduler = startScheduler(h.deps, 10);
 		try {
-			await waitUntil(() => scans >= 3, "boot scan plus two ticks");
+			await clock.advance(10, 2);
+			expect(scans).toBe(3);
 		} finally {
 			scheduler.stop();
 		}
-		const seen = scans;
-		await sleep(30);
-		expect(scans).toBe(seen);
+		await clock.advance(10, 5);
+		expect(scans).toBe(3);
 	});
 
 	test("a telegram-targeted due program holds while delivery is unattached; app fires anyway", async () => {
@@ -1652,20 +1653,21 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("the ladder exhausts after the last delay — one warn, no further submits", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = ladderProgram(h);
 		const { captured, release } = capture();
 		try {
 			fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 			await h.submitted[0]!.sink.onDone(transientDone);
-			await waitUntil(() => h.submitted.length >= 2, "submit #2 lands");
+			await clock.advance(DELAYS[0]!);
 			expect(h.submitted).toHaveLength(2);
 			await h.submitted[1]!.sink.onDone(transientDone);
-			await waitUntil(() => h.submitted.length >= 3, "submit #3 lands");
+			await clock.advance(DELAYS[1]!);
 			expect(h.submitted).toHaveLength(3);
 			await h.submitted[2]!.sink.onDone(transientDone);
 			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("turn_failed");
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no 4th submit may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(3);
 			const exhausted = lines(captured).filter((l) => l.msg === "schedule fire retries exhausted");
 			expect(exhausted).toHaveLength(1);
@@ -1687,22 +1689,24 @@ describe("schedule fire retry ladder", () => {
 		],
 		["an error with unknown flags", { kind: "error", message: "boom" } as const],
 	])("no ladder rung on %s", async (_label, done) => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = ladderProgram(h);
 		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 		await h.submitted[0]!.sink.onDone(done);
-		await Bun.sleep(10); // negative window: 5× the 2ms retry delay — a rung would have landed
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 
 	test("model output through the sink disqualifies the retry", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = ladderProgram(h);
 		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 		const sink = h.submitted[0]!.sink;
 		sink.onTextDelta("partial answer");
 		await sink.onDone(transientDone);
-		await Bun.sleep(10); // negative window: 5× the 2ms retry delay — a retry would have landed
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 
@@ -1804,6 +1808,7 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("an onDone that lands after stop() arms no retry", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		const s = startScheduler(h.deps, 3_600_000);
 		const program = ladderProgram(h);
@@ -1813,7 +1818,7 @@ describe("schedule fire retry ladder", () => {
 			// (a sink's onDone can trail the stop by a full drain budget).
 			s.stop();
 			await h.submitted[0]!.sink.onDone(transientDone);
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no retry may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(1);
 		} finally {
 			s.stop();
@@ -1821,6 +1826,7 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("restarting does not revive an old sink's retry ladder", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		h.deps.programs.due = () => [];
 		const old = startScheduler(h.deps, 3_600_000);
@@ -1835,7 +1841,7 @@ describe("schedule fire retry ladder", () => {
 				transient: true,
 				modelCalls: 0,
 			});
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no retry may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(1);
 			fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 			await h.submitted[1]!.sink.onDone({
@@ -1844,7 +1850,7 @@ describe("schedule fire retry ladder", () => {
 				transient: true,
 				modelCalls: 0,
 			});
-			await waitUntil(() => h.submitted.length >= 3, "submit #3 lands");
+			await clock.advance(DELAYS[0]!);
 			expect(h.submitted).toHaveLength(3);
 		} finally {
 			next.stop();
@@ -1853,6 +1859,7 @@ describe("schedule fire retry ladder", () => {
 	});
 
 	test("stop() clears a pending retry", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		// Start the scheduler first: its boot scan must find nothing due —
 		// the ladder below is armed by hand. The program (immediately due
@@ -1865,7 +1872,7 @@ describe("schedule fire retry ladder", () => {
 			await h.submitted[0]!.sink.onDone(transientDone);
 			s.stop();
 			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("interrupted");
-			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no retry may land
+			await clock.advance(1_000);
 			expect(h.submitted).toHaveLength(1);
 		} finally {
 			s.stop();
@@ -3429,6 +3436,7 @@ describe("what a fire carries into the chat", () => {
 		["reasoning", (sink: TurnSink) => sink.onReasoningDelta("hm")],
 		["a tool call", (sink: TurnSink) => sink.onToolCall("bash", { command: "send" })],
 	] as const)("a turn that already showed %s is never fired again", async (_label, act) => {
+		using clock = fakeTimers();
 		const h = harness();
 		const program = h.deps.programs.create(
 			{ name: "once", cron: "* * * * *", charter: "c", address: { chatId: 1, threadId: null } },
@@ -3438,11 +3446,12 @@ describe("what a fire carries into the chat", () => {
 		const sink = h.submitted[0]!.sink;
 		act(sink);
 		await sink.onDone({ kind: "error", message: "fetch failed", modelCalls: 0, transient: true });
-		await Bun.sleep(10);
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 
 	test("a streamed chunk counts as output, so the turn is not fired again", async () => {
+		using clock = fakeTimers();
 		const h = harness();
 		h.deps.delivery = () => ({
 			delivery: "stream",
@@ -3461,7 +3470,7 @@ describe("what a fire carries into the chat", () => {
 		if (sink.delivery !== "stream") throw new Error("expected a streaming sink");
 		sink.onStreamChunk({ type: "start", messageId: "m1" });
 		await sink.onDone({ kind: "error", message: "fetch failed", modelCalls: 0, transient: true });
-		await Bun.sleep(10);
+		await clock.advance(1_000);
 		expect(h.submitted).toHaveLength(1);
 	});
 
