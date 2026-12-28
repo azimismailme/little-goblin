@@ -414,10 +414,10 @@ describe("home screen", () => {
 		const settings = [...container.querySelectorAll('[role="menuitem"]')].find(
 			(item) => item.textContent === "Bot settings",
 		);
-		expect(list()).toEqual(["Little Goblin", "# Bots", "Repair workshop"]);
+		expect(list()).toEqual(["Main chat", "# Side chats", "# Bots", "Repair workshop"]);
 		expect(container.querySelector(".goblin-column")?.getAttribute("aria-label")).toBe("Repair workshop");
 		expect(settings).toBeUndefined();
-		await click(".bot-page-link");
+		await click('.goblin-profile-button[aria-label="Bot page"]');
 		await waitFor(() => win.location.pathname === "/app/b/bot-1", "bot settings route");
 		expect(container.querySelector<HTMLInputElement>("#bot-name")?.value).toBe("Repair workshop");
 		await click(".rail-body .bot-row a");
@@ -429,7 +429,7 @@ describe("home screen", () => {
 		await click(".confirm-ok");
 		await waitFor(() => container.querySelector(".bot-row") === null, "the bot row to disappear");
 		expect(win.location.pathname).toBe("/app/c/workshop");
-			expect(list()).toEqual(["Little Goblin", "Repair workshop", "# Bots"]);
+			expect(list()).toEqual(["Main chat", "# Side chats", "Repair workshop", "# Bots"]);
 		expect(container.querySelector(".goblin-column")?.getAttribute("aria-label")).toBe("Little Goblin");
 	});
 
@@ -543,7 +543,7 @@ describe("home screen", () => {
 		expect(botRequests).toHaveLength(1);
 		await click('.bot-ask-cancel');
 		expect(container.querySelector(".bot-ask-box")).toBeNull();
-		await click('.new-side-chat button[aria-label="New side chat"]');
+		await click('.rail-side-label [aria-label="New side chat"]');
 		expect(win.location.pathname).toBe("/app/");
 		await act(async () => accepted.resolve(Response.json({ submitted: true, conversationId: "app/main", rolled: false }, { status: 202 })));
 		await click('.rail-bots-label [aria-label="New bot"]');
@@ -921,10 +921,10 @@ describe("home screen", () => {
 			];
 			attention = [approval];
 			await open("/app/");
-			expect(container.querySelector(".rail-top button")).toBeNull();
+			expect(container.querySelector('.rail-top button[aria-label="Settings"]')).not.toBeNull();
 			expect(container.querySelector('[aria-label="New side chat"]')).not.toBeNull();
 			expect(list()).toEqual([
-				"Little Goblin",
+				...(phone ? ["Little Goblin"] : ["Main chat", "# Side chats"]),
 				"# Bots",
 				"# Active",
 				"Review program",
@@ -1021,8 +1021,10 @@ describe("home screen", () => {
 		await open("/app/c/one");
 		const face = container.querySelector("main > header .goblin-panel-toggle");
 		expect(face?.getAttribute("aria-label")).toBe("Little Goblin, 2 jobs, 1 needs you");
-		expect(face?.querySelector(".goblin-avatar")?.hasAttribute("data-working")).toBe(true);
+		expect(container.querySelector(".goblin-column .goblin-avatar")?.hasAttribute("data-working")).toBe(true);
 		expect(face?.textContent).toBe("1");
+		await click("main > header .goblin-panel-toggle");
+		expect(container.querySelector("main > header .goblin-panel-toggle .goblin-avatar")?.hasAttribute("data-working")).toBe(true);
 	});
 
 	test("T32: a token that dies while the list is on screen shows the way back in", async () => {
@@ -1063,7 +1065,7 @@ describe("home screen", () => {
 				expect(win.location.pathname).toBe("/app/");
 				expect(container.querySelector(".chatlist-screen")).not.toBeNull();
 			}
-			expect(list().slice(0, 2)).toEqual(["Little Goblin", "one"]);
+			expect(list().slice(0, phone ? 2 : 3)).toEqual(phone ? ["Little Goblin", "one"] : ["Main chat", "# Side chats", "one"]);
 		});
 	}
 
@@ -1199,7 +1201,7 @@ describe("home screen", () => {
 	});
 
 	const buttonNamed = async (selector: string, text: string) => {
-		const element = [...container.querySelectorAll(selector)].find((item) => item.textContent?.trim() === text);
+		const element = [...container.querySelectorAll(selector)].find((item) => (item.getAttribute("aria-label") ?? item.textContent?.trim()) === text);
 		if (element === undefined) throw new Error(`no "${text}" at ${selector}`);
 		await act(async () => {
 			element.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
@@ -1283,11 +1285,11 @@ describe("home screen", () => {
 			return container.querySelector(".goblin-column")?.textContent ?? "";
 		};
 		await open("/app/c/plain");
-		expect(await panel("Scheduled")).toContain("Plain reminder");
-		expect(await panel("Scheduled")).not.toContain("Bot reminder");
+		expect(await panel("Activity")).toContain("Plain reminder");
+		expect(await panel("Activity")).not.toContain("Bot reminder");
 		await goTo("/app/c/workshop");
-		expect(await panel("Scheduled")).toContain("Bot reminder");
-		expect(await panel("Scheduled")).not.toContain("Plain reminder");
+		expect(await panel("Activity")).toContain("Bot reminder");
+		expect(await panel("Activity")).not.toContain("Plain reminder");
 	});
 
 	test("the panel shows each bot its own notes and programs", async () => {
@@ -1317,12 +1319,12 @@ describe("home screen", () => {
 		await open("/app/c/plain");
 		expect(await panel("Library")).toContain("Shared note");
 		expect(await panel("Library")).not.toContain("Bot note");
-		expect(await panel("Scheduled")).toContain("Plain run");
-		expect(await panel("Scheduled")).not.toContain("Bot run");
+		expect(await panel("Activity")).toContain("Plain run");
+		expect(await panel("Activity")).not.toContain("Bot run");
 		await goTo("/app/c/workshop");
 		expect(await panel("Library")).toContain("Bot note");
-		expect(await panel("Scheduled")).toContain("Bot run");
-		expect(await panel("Scheduled")).not.toContain("Plain run");
+		expect(await panel("Activity")).toContain("Bot run");
+		expect(await panel("Activity")).not.toContain("Plain run");
 	});
 
 	const contextWithTurns = {

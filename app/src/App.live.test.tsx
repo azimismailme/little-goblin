@@ -98,6 +98,7 @@ describe("app live feed", () => {
 		],
 		["/api/app/activity", "activity", { busy: [], otherBusy: 0, posts: [] }],
 		["/api/app/programs", "programs", { programs: [], serverTimeZone: "UTC" }],
+		["/api/app/reminders", "reminders", { reminders: [], serverTimeZone: "UTC" }],
 		["/api/app/delegations", "delegations", { delegations: [] }],
 		["/api/app/skills", "skills", { skills: [], proposed: [], usage: [] }],
 	];
@@ -547,14 +548,14 @@ describe("app live feed", () => {
 		);
 		await announce("/api/app/conversations", "conversations");
 		await waitFor(
-			() => container.querySelector(".rail-archived")?.textContent?.includes("1") === true,
+			() => container.querySelector(".rail-archived")?.getAttribute("aria-label") === "Archived chats, 1",
 			"the archived disclosure",
 		);
 
 		bump("/api/app/conversations", convList([]));
 		await announce("/api/app/conversations", "conversations");
 		await waitFor(
-			() => container.querySelector(".rail-archived") === null,
+			() => container.querySelector(".rail-archived")?.getAttribute("aria-label") === "Archived chats",
 			"the disclosure gone",
 		);
 	});

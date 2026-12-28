@@ -46,7 +46,7 @@
 	--app-bg: #151516;
 	--app-fg: #e8e8ea;
 	--app-fg-muted: color-mix(in oklab, var(--app-fg) 72%, var(--app-bg));
-	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 64%, var(--app-bg));
+	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 66%, var(--app-bg));
 	/* Decorative hairline for cards and separators. */
 	--app-border: color-mix(in oklab, var(--app-fg) 10%, transparent);
 	/* Controls (fields, selects, buttons) must read at rest in both themes.
@@ -1078,7 +1078,7 @@ header:has(> .header-title-editor) .header-tools > :not(.goblin-panel-toggle) {
 	color: var(--app-fg);
 }
 .goblin-column {
-	flex: 0 0 280px;
+	flex: 0 0 clamp(280px, 24%, 340px);
 	min-width: 0;
 	overflow-y: auto;
 	border-left: 1px solid var(--app-divider);
@@ -9981,7 +9981,7 @@ a.addbtn {
 	overflow: auto;
 }
 .goblin-panel-column {
-	width: 280px;
+	width: 100%;
 	height: 100%;
 }
 .goblin-panel-sheet {
@@ -10801,4 +10801,110 @@ button.goblin-panel-row:hover {
 	border: 1px solid var(--app-control-border);
 	border-radius: 8px;
 	background: var(--app-control-bg);
+}
+
+.app-rail {
+	width: clamp(200px, 19%, 250px);
+	padding: 0.75rem 0.6rem;
+}
+.app-rail .rail-top {
+	margin-bottom: 0.5rem;
+}
+.app-rail .rail-search {
+	background: var(--app-surface);
+	border-color: transparent;
+	border-radius: 999px;
+	padding: 0.45rem 0.85rem;
+	font-size: 13px;
+	margin: 0;
+}
+.rail-icon {
+	display: grid;
+	place-items: center;
+	flex: none;
+	margin: 0;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border-radius: 7px;
+	color: var(--app-fg-subtle);
+}
+.rail-icon:hover,
+.rail-icon[aria-current="page"] {
+	background: var(--app-active);
+	color: var(--app-fg);
+}
+.rail-settings {
+	width: 32px;
+	height: 32px;
+}
+.rail-side-label {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding-block: 10px 4px;
+	padding-right: 4px;
+}
+.rail-side-toggle {
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+	padding: 0;
+	font: inherit;
+	color: inherit;
+	white-space: nowrap;
+}
+.app-rail .rail-chats-label {
+	font-size: 12px;
+}
+.app-rail .rail-bots-label {
+	padding-right: 4px;
+}
+.app-rail .conv {
+	align-items: center;
+	border-radius: 10px;
+}
+.app-rail .conv-main {
+	padding: 7px 10px;
+	font-size: 13.5px;
+}
+.app-rail .conv-head {
+	align-items: center;
+}
+.app-rail .conv-time,
+.app-rail .conv-preview,
+.app-rail .rolling-avatar,
+.app-rail .bot-row .bot-avatar {
+	display: none;
+}
+.app-rail .rail-active .conv-preview {
+	display: block;
+}
+.app-rail .conv:has(.conv-actions):hover .conv-head,
+.app-rail .conv:has(.conv-actions:focus-within) .conv-head {
+	-webkit-mask-image: var(--conv-fade);
+	mask-image: var(--conv-fade);
+}
+.app-rail .conv-actions {
+	top: 50%;
+	bottom: auto;
+	transform: translateY(-50%);
+}
+.app-rail .side-chat:not(.rail-bots-label ~ .side-chat) {
+	padding-left: 0;
+}
+.app-rail .side-chat:not(.rail-bots-label ~ .side-chat)::before {
+	display: none;
+}
+@media (min-width: 721px) {
+	.shell > main > header {
+		border-bottom-color: transparent;
+	}
+	.header-title.panel-titled {
+		display: none;
+	}
+}
+.goblin-column,
+.goblin-column .goblin-panel {
+	background: color-mix(in oklab, var(--app-fg) 2%, var(--app-bg));
 }

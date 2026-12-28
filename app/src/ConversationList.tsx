@@ -41,6 +41,7 @@ export function RollingRow({
 	sideChatsOpen,
 	onToggleSideChats,
 	onOpen,
+	inRail = false,
 }: {
 	current: boolean;
 	line: string;
@@ -49,6 +50,7 @@ export function RollingRow({
 	sideChatsOpen: boolean;
 	onToggleSideChats: () => void;
 	onOpen: () => void;
+	inRail?: boolean;
 }) {
 	return (
 		<li className="rolling-row-item" data-flip="rolling">
@@ -70,7 +72,7 @@ export function RollingRow({
 					<span className="rolling-avatar"><GoblinAvatar size="sm" working={false} /></span>
 					<span className="conv-copy">
 						<span className="conv-head">
-							<span className="conv-title">Little Goblin</span>
+							<span className="conv-title">{inRail ? "Main chat" : "Little Goblin"}</span>
 							{mark !== null && <span className="conv-mark"><ChatMark mark={mark} /></span>}
 							{updatedAt !== null && (
 								<span className="conv-time">{relTime(updatedAt)}</span>
@@ -79,17 +81,19 @@ export function RollingRow({
 						<span className="conv-preview">{flatLine(line) || "Always here"}</span>
 					</span>
 				</a>
-				<button
-					type="button"
-					className={`rolling-disclosure${sideChatsOpen ? " open" : ""}`}
-					aria-expanded={sideChatsOpen}
-					aria-label="Side chats"
-					onClick={onToggleSideChats}
-				>
-					<svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" width="12" height="12" aria-hidden="true">
-						<path d="M9 6l6 6-6 6" />
-					</svg>
-				</button>
+				{!inRail && (
+					<button
+						type="button"
+						className={`rolling-disclosure${sideChatsOpen ? " open" : ""}`}
+						aria-expanded={sideChatsOpen}
+						aria-label="Side chats"
+						onClick={onToggleSideChats}
+					>
+						<svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" width="12" height="12" aria-hidden="true">
+							<path d="M9 6l6 6-6 6" />
+						</svg>
+					</button>
+				)}
 			</div>
 		</li>
 	);

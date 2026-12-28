@@ -78,14 +78,13 @@ function byText(root: ParentNode, selector: string, text: string): Element | und
 
 export async function openDesktopPage(root: ParentNode, click: Click, page: DesktopPage): Promise<void> {
 	if (page === "Settings" || page === "Archive") {
-		await click(root.querySelector('nav[aria-label="Sidebar"] button[aria-label="You"]'));
-		await click(byText(root, '[role="menuitem"]', page));
+		await click(root.querySelector(`nav[aria-label="Sidebar"] ${page === "Settings" ? ".rail-settings" : ".rail-archived"}`));
 		return;
 	}
 	if (page === "Notes" || page === "Delegations" || page === "Programs") {
-		const tab = page === "Notes" ? "Library" : page === "Programs" ? "Scheduled" : "Activity";
+		const tab = page === "Notes" ? "Library" : "Activity";
 		const footer = page === "Notes" ? "All notes" : page === "Programs" ? "All programs" : "All delegations";
-		await click(byText(root, '.goblin-column [role="tab"]', tab));
+		await click(root.querySelector(`.goblin-column [role="tab"][aria-label="${tab}"]`));
 		await click(byText(root, ".goblin-column button.goblin-panel-footer", footer));
 		return;
 	}

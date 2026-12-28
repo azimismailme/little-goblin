@@ -588,7 +588,6 @@ describe("mobile: chats screen and navigation", () => {
 		await click(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]'));
 		await click(container.querySelector("main > header .goblin-panel-toggle"));
 		expect(container.querySelector('[role="dialog"] .goblin-panel-sheet')).toBeTruthy();
-		await click(buttonText('[role="tab"]', "Scheduled"));
 		await click(buttonText(".goblin-panel-footer", "All programs"));
 		await waitFor(() => win.location.pathname === "/app/programs", "programs");
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
