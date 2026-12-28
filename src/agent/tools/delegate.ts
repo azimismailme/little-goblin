@@ -29,6 +29,7 @@ export interface DelegationPin {
 
 export interface DelegateToolDeps {
 	lifecycle: DelegationLifecycle;
+	owns(delegation: Delegation): boolean;
 	config: DelegationConfig;
 	pin(name: string): DelegationPin;
 	workspaceDir: string;
@@ -289,6 +290,10 @@ export const delegateTool = (deps: DelegateToolDeps) => {
 		input: delegateInputSchema,
 		execute: async (raw, options) => {
 			const input = actionSchema.parse(raw);
+			const mine = () => deps.lifecycle.list().filter((d) => deps.owns(d));
+			if ("id" in input && !mine().some((d) => d.id === input.id)) {
+				return { error: `no delegation ${input.id}` };
+			}
 			switch (input.action) {
 				case "start": {
 					const harnesses = deps.config.harnesses;
@@ -357,7 +362,7 @@ export const delegateTool = (deps: DelegateToolDeps) => {
 					return renderLaunch(out, pin, attachHintFor(out.delegation.agentName));
 				}
 				case "list": {
-					const rows = deps.lifecycle.list();
+					const rows = mine();
 					const isLive = (d: Delegation) =>
 						d.status === "starting" || d.status === "running" || d.status === "needs_input";
 					const live = rows.filter(isLive);

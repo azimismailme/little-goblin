@@ -131,7 +131,7 @@ export function makeDelegateDeps(deps: {
 	configRef: ConfigRef;
 	lifecycle: DelegationLifecycle | null;
 	pin(conv: Conversation, name: string): DelegationPin;
-}): (conv: Conversation, workdir: string) => DelegateToolDeps | undefined {
+}): (conv: Conversation, workdir: string) => Omit<DelegateToolDeps, "owns"> | undefined {
 	return (conv, workdir) => {
 		if (
 			deps.lifecycle === null ||

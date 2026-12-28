@@ -723,6 +723,7 @@ describe("runtime action requests", () => {
 				desktop: desktopTool({ conversation: conversationId, workspace, desktops, browserSignins: undefined }),
 				delegate: delegateTool({
 					lifecycle,
+					owns: () => true,
 					config: { harnesses: { fake: { kind: "codex", args: [] } } },
 					pin: () => ({ address: { chatId: 1, threadId: null } }),
 					workspaceDir: workspace,

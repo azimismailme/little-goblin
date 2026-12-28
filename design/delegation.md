@@ -78,6 +78,11 @@ Rulings:
   is blind to upstream drift. `GOBLIN_HC_LIVE=1 bun test
   src/hc.live.test.ts` boots a disposable session and exercises the
   JSON-RPC boundary. Run it after changing the pinned core version.
+- **A bot reaches only its own delegations (operator, 2026-12-27,
+  #1352).** In a custom bot's chat the tool lists, reads and controls only
+  work that belongs to one of that bot's chats. Any other id answers as if
+  it did not exist. Little Goblin reaches all of them
+  ([decision](decisions/bots-and-side-chats.md)).
 - **Harnesses are config, never guessed** — the operator's choice of
   kind, native args, full-auto flags and model; goblin never picks a
   model for a harness.
