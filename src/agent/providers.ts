@@ -221,6 +221,10 @@ async function resolveProviderModel(
 			throw new Error(
 				`model "${modelRef}": provider kind "claude-code" is engine-driven — there is no LanguageModel to resolve`,
 			);
+		case "acp":
+			throw new Error(
+				`model "${modelRef}": provider kind "acp" is engine-driven — there is no LanguageModel to resolve`,
+			);
 	}
 }
 
@@ -270,6 +274,8 @@ export function carriesMedia(
 				return position === "user" || position === "tool-result";
 			}
 			return position === "user" && mediaType === "application/pdf";
+		case "acp":
+			return false;
 		default:
 			return position === "user" && mediaType.startsWith("image/");
 	}
@@ -307,6 +313,8 @@ export function cacheRouteFor(config: Config, modelRef: string): CacheRoute | un
 				base: "https://api.anthropic.com/v1/messages",
 				modelRef,
 			};
+		case "acp":
+			return { provider, kind: p.kind, base: "acp:devin", modelRef };
 	}
 }
 

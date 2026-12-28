@@ -13,9 +13,12 @@ import { z } from "zod";
 import { log } from "../../log.ts";
 import { stableStringify } from "../../loop-detect.ts";
 import { inputJsonSchema, isDeclared, isHosted } from '../../tool.ts';
-import type { Tools, ToolOutput } from '../../tool.ts';
-import { toolLogArgument } from "../tool-policy.ts";
+import type { Tools } from '../../tool.ts';
 import { isObject } from "../../narrow.ts";
+import { callToolResult, settleToolCall } from "../tool-handlers.ts";
+import type { McpResponse } from "../tool-handlers.ts";
+
+export { callToolResult } from "../tool-handlers.ts";
 
 export const MCP_SERVER_NAME = "goblin";
 
@@ -88,57 +91,6 @@ function rawShapeFor(json: unknown): Record<string, z.ZodType> | null {
 	return shape;
 }
 
-function issueText(err: unknown): string {
-	if (err instanceof z.ZodError) {
-		return err.issues
-			.slice(0, 5)
-			.map((i) => `${i.path.join(".")}: ${i.message}`)
-			.join("; ");
-	}
-	return err instanceof Error ? err.message : String(err);
-}
-
-// The model-facing result for goblin's toModelOutput contract: text
-// rides as text; json serializes to text for the MCP response; content
-// maps part-by-part — text stays text, an image becomes an MCP image
-// block (base64 + mimeType) the CLI forwards as an Anthropic image
-// block in the tool_result (issue #606; carriesMedia's tool-result
-// gate is what lets the tool mount at all). Exported for tests.
-export function callToolResult(output: ToolOutput): {
-	content: Array<
-		| { type: "text"; text: string }
-		| { type: "image"; data: string; mimeType: string }
-	>;
-	isError?: boolean;
-} {
-	switch (output.type) {
-		case "text":
-			return { content: [{ type: "text", text: output.value }] };
-		case "json":
-			return { content: [{ type: "text", text: JSON.stringify(output.value) }] };
-		case "content":
-			return {
-				content: output.value.map((part) =>
-					part.type === "text"
-						? { type: "text" as const, text: part.text }
-						: {
-								type: "image" as const,
-								data: Buffer.from(part.data).toString("base64"),
-								mimeType: part.mediaType,
-							},
-				),
-			};
-	}
-}
-
-// The default model-facing form of a goblin tool output when the tool
-// declares no toModelOutput: the AI SDK stringifies non-text outputs
-// onto the wire; the bridge does the same.
-function resultText(output: unknown): string {
-	if (typeof output === "string") return output;
-	return JSON.stringify(output) ?? "undefined";
-}
-
 export interface ToolBridgeDeps {
 	convId: string;
 	tools: Tools;
@@ -171,13 +123,6 @@ export function refuseToolExecutors(tools: Tools): Tools {
 export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 	const { convId, tools, signal, afterCall } = deps;
 	const results: QueuedResult[] = [];
-	type McpResponse = {
-		content: Array<
-			| { type: "text"; text: string }
-			| { type: "image"; data: string; mimeType: string }
-		>;
-		isError?: boolean;
-	};
 	type Handler = (
 		input: unknown,
 		extra: unknown,
@@ -189,7 +134,6 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 
 	for (const [name, t] of Object.entries(tools)) {
 		if (isHosted(t) || !isDeclared(t)) continue;
-		const schema = t.input;
 		names.push(name);
 		const settle: Handler = async (input, extra) => {
 			const toolUseId = cliToolUseId(extra);
@@ -200,56 +144,20 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 				});
 			}
 			const callId = toolUseId ?? `claude-${bridgeId}-${++callSeq}`;
-			// Reserve this call's queue slot before the first await so
-			// array order is dispatch order, not completion order.
 			const record: QueuedResult = { name, input, output: null, error: null, done: false };
 			results.push(record);
-			// Parsed input or a loud tool error — the model sees the
-			// issues and can re-ask, like the API lane's tool errors.
-			// Validate against the Goblin Zod input schema.
-			let args: unknown;
-			const parsed = schema.safeParse(input);
-			if (!parsed.success) {
-				const errorText = `invalid arguments for ${name}: ${issueText(parsed.error)}`;
-				log.warn("tool call rejected", {
-					conversation: convId,
-					tool: name,
-					arg: toolLogArgument(name, input),
-					error: errorText.slice(0, 300),
-				});
-				record.error = errorText;
-				record.done = true;
-				return {
-					response: { content: [{ type: "text", text: errorText }], isError: true },
-					record,
-				};
-			}
-			args = parsed.data;
-			try {
-				const output = await t.execute(args, {
-					toolCallId: callId,
-					...(signal !== undefined ? { abortSignal: signal } : {}),
-				});
-				record.output = output;
-				record.done = true;
-				if (t.toModelOutput === undefined) {
-					return { response: { content: [{ type: "text", text: resultText(output) }] }, record };
-				}
-				const shaped = await t.toModelOutput({
-					output,
-					toolCallId: callId,
-					input: args,
-				});
-				return { response: callToolResult(shaped), record };
-			} catch (err) {
-				const errorText = err instanceof Error ? err.message : String(err);
-				record.error = errorText;
-				record.done = true;
-				return {
-					response: { content: [{ type: "text", text: errorText }], isError: true },
-					record,
-				};
-			}
+			const settled = await settleToolCall({
+				convId,
+				name,
+				tool: t,
+				args: input,
+				toolCallId: callId,
+				signal,
+			});
+			record.output = settled.output;
+			record.error = settled.error;
+			record.done = true;
+			return { response: settled.response, record };
 		};
 		handlers.set(name, async (input, extra) => {
 			const settled = await settle(input, extra);

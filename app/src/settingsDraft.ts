@@ -115,6 +115,9 @@ export interface ProvDraft {
 	// Codex-only hosted search mode — rides the draft so a save never
 	// drops a hand-set "off"/"cached" (same widening rule as tts).
 	webSearch?: "off" | "cached" | "live";
+	agent?: string;
+	command?: string;
+	credentials?: string;
 }
 export type TtsKind = TtsConfig["kind"];
 export const TTS_KINDS: readonly TtsKind[] = ["edge", "openrouter", "logfare", "mimo", "onemin"];
@@ -504,6 +507,9 @@ export function draftFromConfig(
 		const baseUrl = "baseUrl" in p ? p.baseUrl : "";
 		const auth = "auth" in p ? p.auth : "authFile" in p ? (p.authFile ?? "") : "";
 		const webSearch = "webSearch" in p ? p.webSearch : undefined;
+		const agent = "agent" in p ? p.agent : undefined;
+		const command = "command" in p ? p.command : undefined;
+		const credentials = "credentials" in p ? p.credentials : undefined;
 		return {
 			id: ++provSeq,
 			name,
@@ -511,6 +517,9 @@ export function draftFromConfig(
 			baseUrl: baseUrl || "",
 			auth: auth || "",
 			...(webSearch !== undefined ? { webSearch } : {}),
+			...(agent !== undefined ? { agent } : {}),
+			...(command !== undefined ? { command } : {}),
+			...(credentials !== undefined ? { credentials } : {}),
 		};
 	});
 	return { draft, providers };
@@ -658,6 +667,14 @@ export function bodyFromDraft(
 			// provider's own name (a provider named "claude" still reads
 			// the "claude-code" record unless told otherwise).
 			providers[name] = { kind: p.kind, auth: p.auth.trim() || authDefaults.claudeCode };
+		} else if (p.kind === "acp") {
+			const credentials = p.credentials?.trim();
+			providers[name] = {
+				kind: "acp",
+				agent: "devin",
+				command: p.command?.trim() || "devin",
+				...(credentials ? { credentials } : {}),
+			};
 		} else {
 			providers[name] = {
 				kind: "openrouter",

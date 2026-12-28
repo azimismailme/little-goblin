@@ -207,6 +207,50 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("an acp subagent model is refused for an app conversation", async () => {
+		const { http, call, store, configRef, configWrites } = setup({ token: APP_TOKEN_NAME });
+		try {
+			configRef.current.providers["devin"] = {
+				kind: "acp",
+				agent: "devin",
+				command: "devin",
+			};
+			const create = await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					id: "acp-draft",
+					initialModelSettings: { model: "devin/swe-2-1-medium", thinking: "medium" },
+				}),
+			});
+			expect(create.status).toBe(422);
+			expect(store.get("app/acp-draft")).toBeNull();
+			const created = await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "acp-guard" }),
+			});
+			expect(created.status).toBe(201);
+			const patched = await call("/api/app/conversations/acp-guard/config", {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model: "devin/swe-2-1-medium" }),
+			});
+			expect(patched.status).toBe(422);
+			expect(((await patched.json()) as { error: string }).error).toContain(
+				'provider "devin" is a subagent-only provider',
+			);
+			expect(store.readAppSettings("app/acp-guard", configRef.current)).toEqual({
+				model: "zai/m",
+				thinking: "medium",
+			});
+			expect(configWrites.count).toBe(0);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
 	const engines = [sdkScript, claudeScript] as const;
 	const engineName = (make: (typeof engines)[number]) => make === sdkScript ? "ai-sdk" : "claude-code";
 	test("create, list, and history ride the app pool only", async () => {

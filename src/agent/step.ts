@@ -27,6 +27,7 @@ import { toToolSet } from "../turn/ai-sdk-tools.ts";
 import { commandToolNames, toolNames } from "./tools/mod.ts";
 import { log } from "../log.ts";
 import type { ClaudeEngine } from "./claude-code/mod.ts";
+import type { AcpEngine, AcpStep } from "./acp/mod.ts";
 import type { MediaPosition } from "./attachments.ts";
 import type { PrefixStep } from "../turn/prefix-summary.ts";
 import { makePrefixFlush } from "../turn/prefix-summary.ts";
@@ -53,6 +54,7 @@ export interface StepBuilderDeps {
 	// Present iff a claude-code provider is configured (index.ts binds
 	// it unconditionally; tests may omit it). Builds ClaudeStep turns.
 	claudeEngine?: ClaudeEngine | undefined;
+	acpEngine?: AcpEngine | undefined;
 }
 
 export function makeStepBuilder(
@@ -155,6 +157,20 @@ export function makeStepBuilder(
 				signal,
 			});
 		}
+		if (p?.kind === "acp") {
+			if (deps.acpEngine === undefined) {
+				throw new Error(
+					`compaction for ${conv.id} uses acp model ${modelRef} but no acp engine is bound`,
+				);
+			}
+			return deps.acpEngine.compact({
+				modelId,
+				provider: p,
+				system,
+				prompt,
+				signal,
+			});
+		}
 		const { text } = await generate({
 			call: await compactCall(conv, modelRef, "compaction"),
 			instructions: system,
@@ -237,6 +253,36 @@ export function makeStepBuilder(
 			// The subscription lane: no resolveModel (the child CLI owns the
 			// API surface); the auth record rides the step and the engine
 			// resolves it into the child env only.
+			if (p?.kind === "acp") {
+				if (conv.agentType === null || conv.parentId === null || isPublic) {
+					throw new Error(
+						`conversation ${conv.id} uses acp model ${modelRef}, which is only allowed for a private subagent child`,
+					);
+				}
+				if (deps.acpEngine === undefined) {
+					throw new Error(
+						`conversation ${conv.id} uses acp model ${modelRef} but no acp engine is bound`,
+					);
+				}
+				const [modalities, contextWindow] = await Promise.all([
+					inputModalities(provider, modelId),
+					contextWindowFor(),
+				]);
+				const acpStep: AcpStep = {
+					engine: "acp",
+					label: modelRef,
+					modelId,
+					agent: p.agent,
+					command: p.command,
+					...(p.credentials !== undefined ? { credentials: p.credentials } : {}),
+					system: prompt.text,
+					inputModalities: modalities,
+					carries: () => false,
+					...(contextWindow !== null ? { contextWindow } : {}),
+					...(uncapped ? { uncapped } : {}),
+				};
+				return acpStep;
+			}
 			if (p?.kind === "claude-code") {
 				if (deps.claudeEngine === undefined) {
 					throw new Error(
@@ -294,7 +340,7 @@ export function makeStepBuilder(
 				const cfg = configRef.current;
 				const { provider } = splitModelRef(modelRef);
 				const p = cfg.providers[provider];
-				if (p?.kind === "claude-code") return null;
+				if (p?.kind === "claude-code" || p?.kind === "acp") return null;
 				const snapshot = store.promptSnapshot(conv.id);
 				if (snapshot === null) return null;
 				const lane = await apiLane(conv, modelRef);
@@ -387,7 +433,9 @@ export function makeStepBuilder(
 							? "memory excluded"
 							: cfg.providers[splitModelRef(modelRef).provider]?.kind === "claude-code"
 								? "claude-code engine has no tools on the compaction lane"
-								: null;
+								: cfg.providers[splitModelRef(modelRef).provider]?.kind === "acp"
+									? "acp engine has no tools on the compaction lane"
+									: null;
 				if (skip !== null) {
 					log.debug("compaction flush skipped", { conversation: conv.id, why: skip });
 					return null;

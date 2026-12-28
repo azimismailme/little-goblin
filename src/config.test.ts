@@ -1191,6 +1191,7 @@ describe("providerKinds", () => {
 			openrouter: { auth: "a" },
 			codex: {},
 			"claude-code": {},
+			acp: { agent: "devin" },
 		};
 		for (const kind of providerKinds) {
 			expect(providerSchema.safeParse({ kind, ...fields[kind] }).success).toBe(true);
@@ -1209,6 +1210,26 @@ describe("providerKinds", () => {
 			kind: "claude-code",
 			auth: "claude-code",
 		});
+		expect(providerSchema.parse({ kind: "acp", agent: "devin" })).toEqual({
+			kind: "acp",
+			agent: "devin",
+			command: "devin",
+		});
+		expect(
+			providerSchema.parse({
+				kind: "acp",
+				agent: "devin",
+				command: "/opt/devin/bin/devin",
+				credentials: "/tmp/creds.toml",
+			}),
+		).toEqual({
+			kind: "acp",
+			agent: "devin",
+			command: "/opt/devin/bin/devin",
+			credentials: "/tmp/creds.toml",
+		});
+		expect(providerSchema.safeParse({ kind: "acp", agent: "codex" }).success).toBe(false);
+		expect(providerSchema.safeParse({ kind: "acp" }).success).toBe(false);
 		expect(
 			providerSchema.safeParse({ kind: "openai-compatible", baseUrl: "https://a.test" }).success,
 		).toBe(false);
@@ -1672,6 +1693,65 @@ describe("config refuses what would break later", () => {
 	];
 	test.each(refused)("%s", (_name, extra, said) => {
 		expect(() => parseConfig({ ...objBase, ...extra })).toThrow(said);
+	});
+
+	test("an acp provider parses with defaults in a config", () => {
+		const c = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.org", auth: "main" },
+				devin: { kind: "acp", agent: "devin" },
+			},
+			model: "main/m",
+			operators: [1],
+			allowedUsers: [1],
+		});
+		expect(c.providers["devin"]).toEqual({ kind: "acp", agent: "devin", command: "devin" });
+	});
+
+	test("an acp provider rejects an unknown or missing agent", () => {
+		const providers = {
+			main: { kind: "openai-compatible", baseUrl: "https://api.example.org", auth: "main" },
+		};
+		const rest = { model: "main/m", operators: [1], allowedUsers: [1] };
+		expect(() =>
+			parseConfig({ ...rest, providers: { ...providers, devin: { kind: "acp", agent: "other" } } }),
+		).toThrow(/providers\.\*\.agent/);
+		expect(() =>
+			parseConfig({ ...rest, providers: { ...providers, devin: { kind: "acp" } } }),
+		).toThrow(/providers\.\*\.agent/);
+	});
+
+	test("every top-level model choice rejects an acp provider ref", () => {
+		const base = {
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.org", auth: "main" },
+				devin: { kind: "acp", agent: "devin" },
+			},
+			model: "main/m",
+			operators: [1],
+			allowedUsers: [1],
+		};
+		const ref = "devin/swe-2-1-medium";
+		const rows: [string, Record<string, unknown>][] = [
+			["model", { model: ref }],
+			["telegram.model", { telegram: { model: ref } }],
+			["titleModel", { titleModel: ref }],
+			["reviewer.model", { reviewer: { auth: "reviewer", model: ref } }],
+			["vision.model", { vision: { model: ref } }],
+			["image.model", { image: { model: ref } }],
+			["modelFallbacks.0", { modelFallbacks: [ref] }],
+			["favorites.0", { favorites: [ref] }],
+			["pickerModels.0", { pickerModels: [ref] }],
+			["customModels.0", { customModels: [ref] }],
+			["parked.reviewer.model", { parked: { reviewer: { auth: "reviewer", model: ref } } }],
+			["parked.vision.model", { parked: { vision: { model: ref } } }],
+			["parked.image.model", { parked: { image: { model: ref } } }],
+		];
+		for (const [name, extra] of rows) {
+			expect(() => parseConfig({ ...base, ...extra }), name).toThrow(
+				/provider "devin" is a subagent-only provider/,
+			);
+		}
 	});
 
 	test("a Codex provider with no web search setting searches live", () => {

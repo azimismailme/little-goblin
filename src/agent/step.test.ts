@@ -291,12 +291,12 @@ describe("public child prompt", () => {
 		r.auth.put("openrouter", "fixture-key");
 		mkdirSync(join(dir, "agents"), { recursive: true });
 		writeFileSync(join(dir, "agents", "public.md"), "---\ndescription: operator public\n---\nOPERATOR-PUBLIC-MARKER\n");
-		const child = (grant: boolean) => {
+		const child = (grant: boolean, model = "openrouter/minimax/minimax-m3.1-flash") => {
 			const conv = r.store.resolveAgentChild(
 				r.conv,
 				"public",
 				"the brief",
-				{ model: "openrouter/minimax/minimax-m3.1-flash", thinking: "medium" },
+				{ model, thinking: "medium" },
 				new Date().toISOString(),
 			);
 			if (grant) {
@@ -352,6 +352,30 @@ describe("public child prompt", () => {
 			const kid = child(false);
 			const step = await r.buildStep(kid, {});
 			expect(step.system).toBe("OPERATOR-PUBLIC-MARKER");
+		} finally {
+			fx.restore();
+			r.store.close();
+		}
+	});
+
+	test("an acp model is refused for a normal chat and a public child", async () => {
+		const acp = { kind: "acp", agent: "devin", command: "devin" } as const;
+		const chat = rig("devin/swe-2-1-medium", acp);
+		try {
+			await expect(chat.buildStep(chat.conv, {})).rejects.toThrow(
+				/only allowed for a private subagent child/,
+			);
+		} finally {
+			chat.store.close();
+		}
+
+		const { r, fx, child } = publicRig();
+		try {
+			r.cfg.providers["devin"] = acp;
+			const pub = child(true, "devin/swe-2-1-medium");
+			await expect(r.buildStep(pub, {})).rejects.toThrow(
+				/only allowed for a private subagent child/,
+			);
 		} finally {
 			fx.restore();
 			r.store.close();

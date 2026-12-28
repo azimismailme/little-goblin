@@ -51,6 +51,7 @@ export type CacheContractId =
 	| "openai"
 	| "codex"
 	| "claude-code"
+	| "acp"
 	| "logfare"
 	| "onemin"
 	| "unknown";
@@ -129,6 +130,15 @@ const contracts: Readonly<Record<CacheContractId, CacheContract>> = {
 		detail:
 			"Same Anthropic cache semantics as the API lane (rolling 5-minute default), but the bundled CLI owns the cache_control breakpoints — goblin never sends them on this route.",
 	},
+	acp: {
+		id: "acp",
+		sources: [],
+		mode: "unknown",
+		lifetime: "unknown",
+		idleExpiryMs: null,
+		requiresExplicitControls: false,
+		detail: "Devin runs the model behind ACP; its prompt-cache contract is unpublished.",
+	},
 	logfare: {
 		id: "logfare",
 		sources: ["logfare"],
@@ -165,6 +175,7 @@ export function cacheContractFor(config: Config, modelRef: string): CacheContrac
 	if (entry === undefined) return contracts.unknown;
 	if (entry.kind === "codex") return contracts.codex;
 	if (entry.kind === "claude-code") return contracts["claude-code"];
+	if (entry.kind === "acp") return contracts.acp;
 	if (entry.kind === "openrouter")
 		return modelId.startsWith("anthropic/")
 			? contracts["openrouter-anthropic"]

@@ -79,6 +79,7 @@ function ServiceCard({ prov, ctx }: { prov: ProvDraft; ctx: SettingsCtx }) {
 				<KeyStatus
 					token={token}
 					name={effective}
+					keyless={prov.kind === "acp"}
 					commandNames={authCommandNames}
 					authNames={authNames}
 					onStored={(n) => {

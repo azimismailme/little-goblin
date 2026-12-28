@@ -252,4 +252,6 @@ Rulings:
 
 Still out: subagent fleets inside goblin (a delegation is one external
 agent per task, not an orchestrator), goblin-managed nesting, fan-out
-tooling, ACP, the AI SDK harness wrappers.
+tooling, the AI SDK harness wrappers. Devin through ACP is an `agent`
+child provider, not a `delegate` harness: see
+[ACP subagents](agents.md#acp-subagents).

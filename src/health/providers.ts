@@ -5,6 +5,8 @@
 // "unverified", never a fetch.
 
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Config } from "../config-schema.ts";
 import { splitModelRef } from "../config-schema.ts";
 import { resolveCodexAuthFile } from "../agent/codex/auth.ts";
@@ -81,6 +83,14 @@ export function providerReadiness(
 			if (!existsSync(auth.path)) {
 				failures.push(`no codex auth file (${auth.source})`);
 			}
+		} else if (p.kind === "acp") {
+			const configured = p.credentials ?? "~/.local/share/devin/credentials.toml";
+			const credentials = configured.startsWith("~/")
+				? join(homedir(), configured.slice(2))
+				: configured;
+			if (!existsSync(credentials)) {
+				failures.push(`no Devin credentials file (${credentials})`);
+			}
 		} else if (!authNames.has(p.auth)) {
 			failures.push(`auth record "${p.auth}" missing`);
 		}
@@ -93,6 +103,8 @@ export function providerReadiness(
 		} else if (p.kind === "openrouter") {
 			const routes = readOpenRouterCache();
 			catalog = routes === null ? null : new Set(routes.keys());
+		} else if (p.kind === "acp") {
+			catalog = null;
 		} else {
 			const options = modelOptionsCached(
 				name,

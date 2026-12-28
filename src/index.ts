@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import pkg from "../package.json";
 import { createClaudeEngine } from "./agent/claude-code/mod.ts";
+import { createAcpEngine } from "./agent/acp/mod.ts";
 import { openClaudeSessions } from "./claude-sessions.ts";
 import { createChatGptLogin, ensureCodexProvider } from "./agent/codex/login.ts";
 import { ensureCodexModels } from "./agent/codex/models.ts";
@@ -374,6 +375,7 @@ async function boot() {
 		observation: cacheObservations,
 		sessions: claudeSessions,
 	});
+	const acpEngine = createAcpEngine();
 
 	const stepBuilder = makeStepBuilder({
 		configRef,
@@ -383,6 +385,7 @@ async function boot() {
 		sources,
 		observation: cacheObservations,
 		claudeEngine,
+		acpEngine,
 	});
 
 	const runtime = new Runtime({
@@ -395,7 +398,7 @@ async function boot() {
 		turnJournal,
 		// First match wins: the claude engine accepts ClaudeSteps, the
 		// ai-sdk engine everything else (turn/engine.ts pickEngine).
-		engines: [claudeEngine, aiSdkEngine],
+		engines: [claudeEngine, acpEngine, aiSdkEngine],
 		captureConversation: (conv) => captureConversationSettings(store, conv, configRef.current),
 		modelFallbacks: () => configRef.current.modelFallbacks,
 		pruneBetweenTurns: (convId) => {

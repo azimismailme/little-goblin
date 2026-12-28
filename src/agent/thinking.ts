@@ -320,6 +320,7 @@ export function reasoningProfileFor(
 	// Bare id, including relayed names; z.ai coding aliases all GLM ids
 	// to its forced-thinking ladder.
 	const bare = modelId.split("/").pop() ?? modelId;
+	if (kind === "acp") return { levels: [], off: "always", knob: "none" };
 	if (kind === "openrouter") {
 		// The catalog is the only authority for this kind — a listed
 		// route's own reasoning object, or a missing one (catalog cold or
@@ -427,6 +428,8 @@ export function thinkingOptions(
 			};
 		case "claude-code":
 			return { "claude-code": claudeCodeOptions(level) };
+		case "acp":
+			return undefined;
 	}
 }
 

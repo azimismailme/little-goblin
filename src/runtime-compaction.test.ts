@@ -71,7 +71,7 @@ test.each([
 			...seam,
 			claudePrefixStep: () => {
 				const step = script.step();
-				return "modelId" in step ? step : null;
+				return step.engine === "claude-code" ? step : null;
 			},
 			summarize: async (_conv, _system, prompt) => {
 				textFolds++;

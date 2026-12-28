@@ -8,6 +8,7 @@ import { isHandoverCard } from "./handover-message.ts";
 import { isHosted, type Tool, type Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { isClaudeStep, quoteRoleMarkers, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
+import { isAcpStep, type AcpStep } from "./agent/acp/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
 import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
@@ -114,7 +115,7 @@ import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
 
-export type TurnStep = ModelStep | ClaudeStep;
+export type TurnStep = ModelStep | ClaudeStep | AcpStep;
 
 const LOOP_CHECK_EVERY = 16;
 const COMPACT_TAIL_TOKENS = 20_000;
@@ -1524,8 +1525,9 @@ export class Runtime {
 			contextWindow: step.contextWindow,
 			priorInputTokens: a.priorInputTokens,
 			filterRetryUsed: a.progress.filterRetryUsed,
-			maxRetries: isClaudeStep(step) ? undefined : step.maxRetries,
-			transientRetryDelayMs: isClaudeStep(step) ? undefined : step.transientRetryDelayMs,
+			maxRetries: isClaudeStep(step) || isAcpStep(step) ? undefined : step.maxRetries,
+			transientRetryDelayMs:
+				isClaudeStep(step) || isAcpStep(step) ? undefined : step.transientRetryDelayMs,
 			overflowRecoverable,
 			assertAuthority: a.assertAuthority,
 			holdsAuthority: a.holdsAuthority,
@@ -1645,9 +1647,10 @@ export class Runtime {
 			tools,
 			modalities: step.inputModalities,
 			carries: step.carries ?? (() => true),
-			keepProviderExecuted: !isClaudeStep(step) && step.keepProviderExecuted === true,
+			keepProviderExecuted:
+				!isClaudeStep(step) && !isAcpStep(step) && step.keepProviderExecuted === true,
 			...(isClaudeStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
-			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
+			toolsInInput: !isClaudeStep(step) && !isAcpStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
 			onSource: (kind, key, bytes) => {
 				const source = this.sources.lookup(kind, key, bytes);
