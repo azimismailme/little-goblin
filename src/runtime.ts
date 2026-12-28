@@ -334,6 +334,7 @@ export class Runtime {
 				} else if (request.tool === "artifact" && "kind" in request.target && request.target.kind === "artifact") {
 					if (tool.approvalSnapshot === undefined) return expire("could not check the target: artifact snapshot is unavailable");
 					const checked = await tool.approvalSnapshot(request.args);
+					if (this.deps.store.epochOf(request.conversationId) !== request.epoch) return expire("the chat changed");
 					if (!sameActionTarget(checked.target, request.target)) return expire("the target changed");
 					approvedSnapshot = checked.snapshot;
 				}
