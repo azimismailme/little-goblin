@@ -214,8 +214,9 @@ Tools And Connectors). Behavior lives in `src/agent/tools/watch.ts`,
   the chat starts the count again and lets the held wake in. The count, the
   question and the held wake follow the chat into a new conversation; only
   opening one does not start the count again. In a Telegram chat a held wake
-  runs in the conversation that started the work, as every Telegram wake
-  does, and its answer goes to the same Telegram chat. Program runs
+  lands where it would land without the pause: a watch or subagent result in
+  the conversation that started the work, a delegation result in the newest
+  one. The answer goes to the same Telegram chat. Program runs
   and repeating reminders do not count and do not reset it; handovers have
   their own limit; an operator's own action (a desktop handed back, a
   submitted secret, a stopped delegation) always wakes the chat.
