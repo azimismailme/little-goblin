@@ -254,7 +254,7 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 			});
 		});
 		// The uploading chip is part of the composer before the send.
-		expect(container.textContent).toContain("pending.jpg");
+		expect(container.querySelector('button[aria-label="Image pending.jpg, uploading"]')).not.toBeNull();
 
 		await act(async () => {
 			composer.dispatchEvent(

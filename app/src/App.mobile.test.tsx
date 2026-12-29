@@ -1381,7 +1381,7 @@ describe("mobile: chats screen and navigation", () => {
 		[399, false],
 		[400, true],
 		[752, true],
-	])("desktop: a %ipx column offers the width choice: %s; the composer bar wraps", async (width, offered) => {
+	])("desktop: a %ipx column offers the width choice: %s; the composer bar wraps only without it", async (width, offered) => {
 		phone = false;
 		win.happyDOM.setWindowSize({ width: 721, height: 800 });
 		const style = win.document.createElement("style");
@@ -1415,6 +1415,6 @@ describe("mobile: chats screen and navigation", () => {
 		});
 		await click(container.querySelector('main > header [aria-label="Chat tools"]'));
 		expect(container.querySelector('[role="menuitemcheckbox"]') !== null).toBe(offered);
-		expect(getComputedStyle(container.querySelector(".chat .composer-bar")!).flexWrap).toBe("wrap");
+		expect(getComputedStyle(container.querySelector(".chat .composer-bar")!).flexWrap === "wrap").toBe(!offered);
 	});
 });

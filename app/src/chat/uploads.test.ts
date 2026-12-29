@@ -47,7 +47,7 @@ const okResponse = (path: string) =>
 describe("uploads registry", () => {
 	test("a settle rewrites a stored draft of an unmounted scope, then notifies", async () => {
 		const chip = startUpload("token", png);
-		const draft: Draft = { items: [{ type: "chip", chip }], shelf: [chip] };
+		const draft: Draft = { items: [], shelf: [chip] };
 		saveComposerDraft("app/c-1", draft);
 		expect(loadComposerDraft("app/c-1")).toEqual(draft);
 		const done = settled();
@@ -55,12 +55,7 @@ describe("uploads registry", () => {
 		await done;
 		const stored = loadComposerDraft("app/c-1");
 		expect(stored).toEqual({
-			items: [
-				{
-					type: "chip",
-					chip: { kind: "file", state: "ready", ref: { path: "attachments/one", mediaType: "image/png", filename: "a.png", size: 3 } },
-				},
-			],
+			items: [],
 			shelf: [
 				{ kind: "file", state: "ready", ref: { path: "attachments/one", mediaType: "image/png", filename: "a.png", size: 3 } },
 			],
@@ -78,8 +73,8 @@ describe("uploads registry", () => {
 			size: 9,
 		};
 		const draft: Draft = {
-			items: [{ type: "text", text: "see " }, { type: "chip", chip: other }, { type: "chip", chip }],
-			shelf: [chip],
+			items: [{ type: "text", text: "see" }],
+			shelf: [chip, other],
 		};
 		saveComposerDraft("app/c-2", draft);
 		const done = settled();
@@ -88,12 +83,6 @@ describe("uploads registry", () => {
 		const stored = loadComposerDraft("app/c-2");
 		expect(stored).not.toBeNull();
 		if (stored === null) throw new Error("no stored draft");
-		const items = stored.items;
-		expect(items[1]).toEqual({ type: "chip", chip: other });
-		expect(items[2]).toEqual({
-			type: "chip",
-			chip: { kind: "file", state: "ready", ref: { path: "attachments/four", mediaType: "image/png", filename: "a.png", size: 3 } },
-		});
 		expect(stored.shelf).toEqual([
 			{ kind: "file", state: "ready", ref: { path: "attachments/four", mediaType: "image/png", filename: "a.png", size: 3 } },
 			other,
@@ -128,12 +117,9 @@ describe("uploads registry", () => {
 		const done = settled();
 		pending?.(okResponse("attachments/three"));
 		await done;
-		const ready = resolveDraft({ items: [{ type: "chip", chip }], shelf: [] }).items[0];
-		expect(
-			ready !== undefined && ready.type === "chip" && ready.chip.kind === "file"
-				? thumbFor(ready.chip)
-				: null,
-		).not.toBeNull();
+		const ready = resolveDraft({ items: [], shelf: [chip] }).shelf[0];
+		expect(ready?.state).toBe("ready");
+		expect(ready === undefined ? undefined : thumbFor(ready)).toBe(thumbFor(chip));
 	});
 
 	test("an unknown uploadId resolves to nothing and says to attach it again", () => {

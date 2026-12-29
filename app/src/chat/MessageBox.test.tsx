@@ -370,14 +370,13 @@ describe("MessageBox", () => {
 		if (v1 === undefined) return;
 		await edit((v) => v.dispatch(v.state.tr.insertText("see ")));
 		await act(async () => {
-			(first.current as MessageBoxHandle).insertChips([{ ...imageChip }]);
+			(first.current as MessageBoxHandle).insertChips([{ ...noteChip }]);
 		});
-		expect(boxes[0]?.closest(".message-box-host")?.querySelectorAll(".box-shelf-thumb").length).toBe(1);
 		await edit((v) =>
 			v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 1, v.state.doc.content.size - 1))),
 		);
 		const data = await act(async () => clipboard("copy", ""));
-		expect(data?.plain).toContain("[a.png]");
+		expect(data?.plain).toContain("[Budget]");
 		expect(data?.html).toContain("data-goblin-chip");
 		const v2 = view(boxes[1] ?? null);
 		if (v2 === undefined) return;
@@ -395,11 +394,22 @@ describe("MessageBox", () => {
 		const draft = (second.current as MessageBoxHandle).getDraft();
 		expect(draft.items).toEqual([
 			{ type: "text", text: "see " },
-			{ type: "chip", chip: { ...imageChip } },
+			{ type: "chip", chip: { ...noteChip } },
 			{ type: "text", text: " " },
 		]);
-		expect(draft.shelf).toEqual([{ ...imageChip }]);
-		expect(boxes[1]?.closest(".message-box-host")?.querySelectorAll(".box-shelf-thumb").length).toBe(1);
+		expect(draft.shelf).toEqual([]);
+	});
+
+	test("pasting words that hold a file from a sent message attaches the file and keeps its name", async () => {
+		const box = await mount();
+		const file = JSON.stringify(imageChip).replaceAll('"', "&quot;");
+		await act(async () => {
+			paste("plain", `<p>compare <span data-goblin-chip="${file}">a.png</span> now</p>`);
+		});
+		expect(box.getDraft()).toEqual({
+			items: [{ type: "text", text: "compare a.png now" }],
+			shelf: [{ ...imageChip }],
+		});
 	});
 
 	test("a hostile data-goblin-chip pastes as text", async () => {
@@ -651,7 +661,7 @@ describe("MessageBox", () => {
 		expect(content?.textContent).toContain("Budget");
 	});
 
-	test("an upload that fails removes its chip and thumbnail and reports the file and reason once", async () => {
+	test("an upload that fails removes its attachment and reports the file and reason once", async () => {
 		let fail: (err: Error) => void = () => {};
 		globalThis.fetch = (() =>
 			new Promise<Response>((_res, rej) => {
@@ -671,62 +681,34 @@ describe("MessageBox", () => {
 		await act(async () => {
 			box.insertChips([chip]);
 		});
-		expect(container.querySelectorAll(".goblin-chip").length).toBe(1);
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(1);
+		expect(container.querySelectorAll('[aria-label="Attachments"] li').length).toBe(1);
 		await act(async () => {
 			fail(new Error("net down"));
 			await new Promise((r) => setTimeout(r, 0));
 		});
-		expect(container.querySelectorAll(".goblin-chip").length).toBe(0);
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
+		expect(container.querySelectorAll('[aria-label="Attachments"] li').length).toBe(0);
 		expect(failures).toHaveLength(1);
 		expect(failures[0]).toMatch(/^b\.png failed to upload: Can.t reach goblin — offline or connection dropped$/);
 		expect(last).toEqual({ items: [{ type: "text", text: "see " }], shelf: [] });
 	});
 
-	test("Open is a button for a ready image chip, not a new tab", async () => {
-		const draft: Draft = {
-			items: [{ type: "text", text: "see " }, { type: "chip", chip: { ...imageChip } }],
-			shelf: [{ ...imageChip }],
-		};
-		await mount({ initial: draft });
-		await edit((v) => {
-			const pos = findChip(v);
-			expect(pos).not.toBeNull();
-			v.dispatch(v.state.tr.setSelection(NodeSelection.create(v.state.doc, pos as number)));
-		});
-		await act(async () => {
-			key("Enter");
-		});
-		await act(async () => {});
-		const open = [...container.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Open");
-		expect(open).toBeDefined();
-		expect(container.querySelector('[role="dialog"] a')).toBeNull();
-	});
-
-	test("an SVG chip is a file: no thumbnail, Download and no Open", async () => {
+	test("a file that is not a picture shows its name, and opens its details with Download", async () => {
 		const svg: Draft["shelf"][number] = {
 			kind: "file",
 			state: "ready",
 			ref: { path: "attachments/logo.svg", mediaType: "image/svg+xml", filename: "logo.svg", size: 6 },
 		};
-		await mount({ initial: { items: [{ type: "text", text: "see " }, { type: "chip", chip: svg }], shelf: [] } });
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
-		await edit((v) => {
-			const pos = findChip(v);
-			expect(pos).not.toBeNull();
-			v.dispatch(v.state.tr.setSelection(NodeSelection.create(v.state.doc, pos as number)));
-		});
-		await act(async () => {
-			key("Enter");
-		});
-		await act(async () => {});
+		await mount({ initial: { items: [], shelf: [svg] } });
+		expect(container.querySelector('[aria-label="Attachments"] li img')).toBeNull();
+		await act(async () => click('button[aria-label="File logo.svg"]'));
 		const buttons = [...container.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent);
 		expect(buttons).toContain("Download");
 		expect(buttons).not.toContain("Open");
+		await act(async () => click('[role="dialog"] button:last-of-type'));
+		expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(0);
 	});
 
-	test("a restored chip whose upload is gone is removed on mount and reported", async () => {
+	test("a restored file whose upload is gone is removed on mount and reported", async () => {
 		const failures: string[] = [];
 		await mount({
 			initial: { items: [{ type: "text", text: "see " }, { type: "chip", chip: { ...lostChip } }], shelf: [] },
@@ -736,78 +718,54 @@ describe("MessageBox", () => {
 		expect(failures).toEqual(["b.png did not finish uploading. Attach it again."]);
 	});
 
-	test("the shelf: deleting the chip keeps the thumbnail, and × then removes the orphaned image", async () => {
-		const draft: Draft = {
-			items: [{ type: "text", text: "see " }, { type: "chip", chip: { ...imageChip } }],
-			shelf: [{ ...imageChip }],
-		};
-		const box = await mount({ initial: draft });
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(1);
-		await edit((v) => {
-			expect(selectChip(v)).toBe(true);
-		});
-		await act(async () => {
-			key("Backspace");
-		});
+	const pdfChip = {
+		kind: "file",
+		state: "ready",
+		ref: { path: "attachments/r.pdf", mediaType: "application/pdf", filename: "r.pdf", size: 9 },
+	} as const;
+	const shelfNames = () => [...container.querySelectorAll('[aria-label="Attachments"] li')].map((li) =>
+		li.querySelector("button")?.getAttribute("title"));
+
+	test("each file shows once, above the text, and never in it", async () => {
+		const box = await mount();
+		await act(async () => box.insertChips([{ ...imageChip }, { ...pdfChip }, { ...imageChip }]));
+		expect(shelfNames()).toEqual(["a.png", "r.pdf"]);
 		expect(chipCount()).toBe(0);
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(1);
-		await act(async () => {
-			click(".box-shelf-thumb button");
-		});
-		await act(async () => {});
-		expect(container.querySelector('[role="alertdialog"]')).toBeNull();
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
-		void box;
+		expect(docText()).toBe("");
 	});
 
-	test("× on a mentioned image asks first; confirming removes the thumbnail and the chip", async () => {
+	test("Backspace at the start removes the last file; a held key and a caret past the start do not", async () => {
 		const seen: Draft[] = [];
-		const draft: Draft = {
-			items: [{ type: "text", text: "see " }, { type: "chip", chip: { ...imageChip } }],
-			shelf: [{ ...imageChip }],
-		};
-		await mount({ initial: draft, onChange: (d) => seen.push(d) });
-		expect(chipCount()).toBe(1);
-		await act(async () => {
-			click(".box-shelf-thumb button");
-		});
-		await act(async () => {});
-		expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
-		expect(container.querySelector(".confirm-msg")?.textContent).toContain("a.png");
-		await act(async () => {
-			click(".confirm-cancel");
-		});
-		await act(async () => {});
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(1);
-		expect(chipCount()).toBe(1);
-		await act(async () => {
-			click(".box-shelf-thumb button");
-		});
-		await act(async () => {});
-		await act(async () => {
-			click(".confirm-ok");
-		});
-		await act(async () => {});
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
-		expect(chipCount()).toBe(0);
-		const last = seen[seen.length - 1];
-		expect(last?.shelf).toEqual([]);
-		expect(last?.items.some((i) => i.type === "chip")).toBe(false);
+		const box = await mount({ initial: { items: [{ type: "text", text: "hi" }], shelf: [{ ...imageChip }, { ...pdfChip }] }, onChange: (d) => seen.push(d) });
+		box.focus("end");
+		await act(async () => key("Backspace"));
+		expect(shelfNames()).toEqual(["a.png", "r.pdf"]);
+		await edit((v) => v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 1))));
+		await act(async () => key("Backspace"));
+		expect(shelfNames()).toEqual(["a.png", "r.pdf"]);
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		await act(async () => key("Backspace", { repeat: true }));
+		expect(shelfNames()).toEqual(["a.png", "r.pdf"]);
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		await act(async () => key("Backspace"));
+		expect(shelfNames()).toEqual(["a.png"]);
+		expect(seen.at(-1)).toEqual({ items: [{ type: "text", text: "hi" }], shelf: [{ ...imageChip }] });
 	});
 
-	test("the shelf thumbnail × on a never-mentioned image removes it without asking", async () => {
-		const draft: Draft = {
-			items: [{ type: "text", text: "no mention" }],
-			shelf: [{ ...imageChip }],
-		};
-		await mount({ initial: draft });
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(1);
+	test("an Android keyboard, which sends only beforeinput, also removes the last file", async () => {
+		await mount({ initial: { items: [], shelf: [{ ...imageChip }] } });
 		await act(async () => {
-			click(".box-shelf-thumb button");
+			view()?.dom.dispatchEvent(
+				new win.InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }) as unknown as Event,
+			);
 		});
-		await act(async () => {});
-		expect(container.querySelector('[role="alertdialog"]')).toBeNull();
-		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
+		expect(shelfNames()).toEqual([]);
+	});
+
+	test("× removes a file at once and leaves the text", async () => {
+		const box = await mount({ initial: { items: [{ type: "text", text: "see" }], shelf: [{ ...imageChip }] } });
+		await act(async () => click('button[aria-label="Remove a.png"]'));
+		expect(box.getDraft()).toEqual({ items: [{ type: "text", text: "see" }], shelf: [] });
 	});
 
 	test("pasted files go to onFiles", async () => {
@@ -877,7 +835,7 @@ describe("MessageBox", () => {
 		});
 		const chips = [...container.querySelectorAll(".goblin-chip")];
 		expect(chips[0]?.querySelector(".goblin-chip-name")?.textContent).toBe(`${long.slice(0, 40)}…`);
-		expect(chips[1]?.getAttribute("aria-label")).toBe("File slow.txt, uploading");
+		expect(container.querySelector('button[aria-label="File slow.txt, uploading"]')).not.toBeNull();
 		await act(async () => upload.reject(new Error("the test is over")));
 	});
 
@@ -891,28 +849,6 @@ describe("MessageBox", () => {
 			);
 		});
 		expect(docText()).toBe("first\nsecond kept words\n☒");
-	});
-
-	test("one undo after a file finishes uploading takes the chip away", async () => {
-		let finish: (res: Response) => void = () => {};
-		globalThis.fetch = (() =>
-			new Promise<Response>((resolve) => {
-				finish = resolve;
-			})) as unknown as typeof fetch;
-		const box = await mount();
-		await act(async () => {
-			box.insertChips([startUpload("token", new File([new Uint8Array([1])], "c.txt", { type: "text/plain" }))]);
-		});
-		await act(async () => new Promise((r) => setTimeout(r, 600)));
-		await act(async () => {
-			finish(Response.json({ ref: { path: "attachments/c.txt", mediaType: "text/plain", filename: "c.txt", size: 1 } }));
-			await new Promise((r) => setTimeout(r, 10));
-		});
-		expect(box.getDraft().items[0]).toMatchObject({ type: "chip", chip: { state: "ready" } });
-		await act(async () => {
-			key("z", { ctrlKey: true });
-		});
-		expect(chipCount()).toBe(0);
 	});
 
 	test("a picture whose upload is gone is reported even when only the shelf holds it", async () => {
@@ -1059,7 +995,7 @@ describe("MessageBox", () => {
 			box.prepend({ items: [{ type: "text", text: "back" }], shelf: [{ ...imageChip }, second] });
 		});
 		expect(box.getDraft().shelf).toEqual([{ ...imageChip }, second]);
-		expect(container.querySelectorAll(".box-shelf-thumb")).toHaveLength(2);
+		expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(2);
 	});
 
 	test("onChange fires with the normalized draft on every edit", async () => {
@@ -1071,9 +1007,7 @@ describe("MessageBox", () => {
 		});
 		const last = seen[seen.length - 1];
 		expect(last?.items).toEqual([
-			{ type: "text", text: "hi " },
-			{ type: "chip", chip: { ...imageChip } },
-			{ type: "text", text: " " },
+			{ type: "text", text: "hi" },
 		]);
 		expect(last?.shelf).toEqual([{ ...imageChip }]);
 	});

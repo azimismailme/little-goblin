@@ -127,6 +127,7 @@ export function App() {
 }
 
 const CRAMPED_COLUMN_PX = 400;
+const NARROW_COLUMN_PX = 560;
 const STORED_PIN_SCOPES = [["chat", "new"], ["rolling", "rolling"]] as const;
 const PIN_READ_ERROR = "Saved note selections couldn't be read. Check the saved draft before replacing it.";
 
@@ -150,6 +151,7 @@ function observeColumnWidth(column: HTMLElement | null, setCramped: (value: bool
 		if (width !== undefined) {
 			const cramped = width < CRAMPED_COLUMN_PX;
 			column.toggleAttribute("data-cramped", cramped);
+			column.toggleAttribute("data-narrow", width < NARROW_COLUMN_PX);
 			setCramped(cramped);
 		}
 	});

@@ -356,11 +356,18 @@ draft before it is sent, so a failed first send returns it to the composer. An u
 error line until the first write replaces it. The draft holds its chips
 too (below).
 
-**Chips sit in the text (ruling 2026-11-25, #942; replaces "text only" of
-2026-10-20).** A file, a note or a skill added to a message is a chip at the
-cursor, cut, pasted and deleted like one character. A [quote
-chip](../GLOSSARY.md) works the same way (ruling 2026-11-26,
-#954). Click its text to see the quote and go to its source. Its comment
+**Files sit above the text; quotes and skills sit in it (ruling
+2026-12-28, #1388; replaces the inline file chip of 2026-11-25, #942).** Each
+attached file or image shows once, above the text, with an ×. Backspace at the
+start of the text removes the last one; a held Backspace stops at the text. An
+image used to show twice, as a chip and a thumbnail: Backspace removed only
+the chip, the image was still sent, and on a phone a long file name in the
+text pushed the cursor onto the wrong line. Accepted cost: a file can no
+longer be placed at an exact spot in a sentence.
+
+A skill or a [quote chip](../GLOSSARY.md) is added at the cursor, and is cut,
+pasted and deleted like one character (rulings 2026-11-25, #942; 2026-11-26,
+#954). Click a quote's text to see it and go to its source. Its comment
 box starts closed and only opens from the pencil on the chip (operator,
 2026-12-01, #950). On send, the chip becomes the #182 text
 (annotation line, `>` block, then its comment), so the stored message, the
@@ -370,22 +377,25 @@ bubble shows a normal quote.
 - *The box* is one small ProseMirror editor: paragraphs, text and one chip
   node, no marks. ProseMirror is already in the client for notes. A
   textarea cannot hold a chip; markers inside a textarea were rejected
-  because an edit can break a marker in half.
-- *The draft owns its chips.* They stay with their own chat and survive a
-  reload. Rejected: the old lists shared by every composer, where a file
-  staged in one chat went out with the next one.
-- *A failed upload is an error, not a chip* (operator, 2026-11-26). Its
-  chip and thumbnail go, and an error line above the box names the file
-  and the reason. An upload cut off by a reload fails the same way: the
-  bytes are gone, so the line says to attach the file again. A send waits
-  for running uploads.
-- *Images keep a thumbnail above the text.* Deleting an image's chip leaves
-  the thumbnail, and the image still goes with the message. Removing the
-  thumbnail asks first if the text still mentions the image.
-- *Stored shape:* the same part as before with `inline: true` in its data,
-  at its place between text parts. A part without the flag means what it
-  always meant, so old messages keep their bytes for the model and their
-  look in the transcript.
+  because an edit can break a marker in half. Another editor library was
+  rejected in #1388: none of its bugs came from ProseMirror.
+- *A chip in the box is laid out as text*, joined to the word before it. A
+  chip that is one solid block wraps alone, and the cursor before it is then
+  drawn a line too low.
+- *The draft owns its chips and files.* They stay with their own chat and
+  survive a reload. Rejected: the old lists shared by every composer, where a
+  file staged in one chat went out with the next one.
+- *A failed upload is an error, not a file* (operator, 2026-11-26). It leaves
+  the box, and an error line above the box names the file and the reason. An
+  upload cut off by a reload fails the same way: the bytes are gone, so the
+  line says to attach the file again. A send waits for running uploads.
+- *A file inside older text* (a saved draft, or a sent message that is edited,
+  given back or pasted) moves above the text. Inside a sentence its name stays
+  as plain words, so "compare a.png with b.png" still reads.
+- *Stored shape:* a chip is the same part as before with `inline: true` in its
+  data, at its place between text parts. Files follow the text without the
+  flag. Old messages keep their bytes for the model and their look in the
+  transcript.
 - *Model view:* only for a flagged message, one text part with a label at
   each chip's place (`[image 1: a.png]`), then each item once, files behind
   the same label (`src/inline-parts.ts`). Part order alone was rejected:
@@ -393,7 +403,7 @@ bubble shows a normal quote.
 - *Plain readings* (title, search, memory, copy) show a chip as its name in
   brackets.
 - *A message given back* (Stop, Not sent, a cancelled send) puts its chips
-  back in their places.
+  back in their places and its files above the text.
 
 **The thread view's composer steals focus when it can (ruling
 2026-11-07, operator ask).** It claims keyboard focus at the moments
@@ -493,9 +503,10 @@ below 400px (`CRAMPED_COLUMN_PX` in App.tsx) and the app leaves the item
 out there. 400px keeps about 6rem for the chat title beside the
 header's other controls; the header overflowed at about 290px.
 Below 400px the column is far narrower than the 46rem narrow width, so
-the selector changes nothing there anyway. The desktop composer bar
-wraps its controls onto more rows instead of spilling past the box;
-phones keep the one-row bar. During a turn, Queue sits directly left of
+the selector changes nothing there anyway. The composer bar is
+one row: a long model name is cut short, and below 560px
+(`NARROW_COLUMN_PX`) the context figures become the ring. A desktop column
+below 400px still wraps the bar instead of spilling past the box. During a turn, Queue sits directly left of
 Send at every width (#901): the two share one group at the bar's end,
 and a wrapped bar carries both to the next row together. In a child
 chat, the `↑ parent` link gives
@@ -1224,9 +1235,10 @@ subagent.
   minutes, and at a new day.
 - Model, token and speed text shows on hover or keyboard focus, with the
   reply's actions. Errors and "the answer was cut" always show.
-- The composer is one rounded row: **+**, the message box, memory, model,
-  thinking, context, Mic and Send. A draft longer than one line takes the
-  full width, with the controls under it.
+- The composer keeps its controls on a row under the message box, always:
+  **+**, memory, model, thinking, context, then Mic and Send at the end
+  (ruling 2026-12-28, #1388; replaces one shared row, where the controls
+  jumped as the draft grew and floated beside an attachment).
 - Attach, Take a photo, Notes and Invoke a skill sit behind **+**, as on
   phones (#897). The Notes button shows on the row when a note is pinned or
   the panel was opened.
@@ -2015,7 +2027,7 @@ where yes inserts the chip and no drops it; nothing is fetched into a
 send the card didn't approve. The chip lands at the cursor and its
 `data-skill` part (ruling: design/skills.md → Skill invocation) is stored
 at that place; the transcript renders it there, like files and notes
-(Chips sit in the text, above). The listing endpoint's response gains the
+(quotes and skills sit in the text, above). The listing endpoint's response gains the
 picker's catalog view; the operator Skills page is unchanged.
 
 **Picker presentation (ruling 2026-11-16).** A picker takes one of two

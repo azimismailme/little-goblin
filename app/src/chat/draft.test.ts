@@ -86,28 +86,27 @@ describe("chipKey", () => {
 });
 
 describe("normalizeDraft", () => {
-	test("merges adjacent text, drops empty text, builds the image shelf deduped", () => {
-		const out = normalizeDraft({
-			items: [text("a"), text(""), text("b"), chip(imageChip()), text(" ")],
-			shelf: [imageChip({ path: "attachments/c.png", filename: "c.png" }), imageChip()],
-		});
-		expect(out).toEqual(
-			draft([text("ab"), chip(imageChip()), text(" ")], [imageChip({ path: "attachments/c.png", filename: "c.png" }), imageChip()]),
+	const shelfPng = (name: string) => imageChip({ path: `attachments/${name}`, filename: name });
+
+	test("merges adjacent text, drops empty text, and lifts every file to the shelf once", () => {
+		const out = normalizeDraft(
+			draft([text("a"), text(""), text("b"), chip(noteChip), chip(pdfChip())], [shelfPng("c.png"), pdfChip()]),
 		);
+		expect(out).toEqual(draft([text("ab"), chip(noteChip), text(" report.pdf")], [shelfPng("c.png"), pdfChip()]));
+		expect(normalizeDraft(out)).toEqual(out);
 	});
 
-	test("a saved shelf file that no longer shows as a picture becomes a file chip", () => {
-		const svg = imageChip({ path: "attachments/logo.svg", filename: "logo.svg", mediaType: "image/svg+xml" });
-		const text: Draft["items"] = [{ type: "text", text: "see this" }];
-		const saved = normalizeDraft(draft(text, [svg, imageChip()]));
-		expect(saved).toEqual(draft([...text, { type: "chip", chip: svg }], [imageChip()]));
-		expect(normalizeDraft(saved)).toEqual(saved);
-		expect(normalizeDraft(draft([{ type: "chip", chip: svg }], [svg]))).toEqual(draft([{ type: "chip", chip: svg }]));
-	});
-
-	test("non-image chips never join the shelf", () => {
-		const out = normalizeDraft(draft([chip(pdfChip()), chip(noteChip)], [pdfChip()]));
-		expect(out).toEqual(draft([chip(pdfChip()), chip(noteChip)], []));
+	test.each<[string, Draft["items"], Draft["items"]]>([
+		["alone with its trailing space", [chip(imageChip()), text(" ")], []],
+		["ahead of the words", [chip(imageChip()), text(" what is this?")], [text("what is this?")]],
+		["two in a row", [chip(imageChip()), text(" "), chip(pdfChip()), text(" compare")], [text("compare")]],
+		["on its own line", [text("see\n"), chip(imageChip()), text("\nnow")], [text("see\n\nnow")]],
+		["inside a sentence", [text("compare "), chip(imageChip()), text(" with "), chip(pdfChip())], [text("compare a.png with report.pdf")]],
+		["against a word", [text("see"), chip(imageChip()), text("!")], [text("see a.png!")]],
+	])("a file saved in the text by an older version: %s", (_name, items, expected) => {
+		const out = normalizeDraft(draft(items));
+		expect(out.items).toEqual(expected);
+		expect(out.shelf[0]).toEqual(imageChip());
 	});
 });
 
@@ -149,21 +148,16 @@ describe("what counts as a changed draft", () => {
 });
 
 describe("draftToParts", () => {
-	test("trims the ends, keeps inner whitespace, flags chips, appends unmentioned shelf images", () => {
+	test("trims the ends, keeps inner whitespace, flags chips, and puts files after the text", () => {
 		const parts = draftToParts(
-			draft(
-				[text(" look "), chip(imageChip()), text(" and "), chip(noteChip), text(" please "), chip(pdfChip())],
-				[imageChip({ path: "attachments/z.png", filename: "z.png" })],
-			),
+			draft([text(" look at "), chip(noteChip), text(" please ")], [imageChip(), pdfChip()]),
 		);
 		expect(parts).toEqual([
-			{ type: "text", text: "look " },
-			{ type: "data-attachment", data: { ...imageRef(), inline: true } },
-			{ type: "text", text: " and " },
+			{ type: "text", text: "look at " },
 			{ type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
-			{ type: "text", text: " please " },
-			{ type: "data-attachment", data: { path: "attachments/r.pdf", mediaType: "application/pdf", filename: "report.pdf", size: 20, inline: true } },
-			{ type: "data-attachment", data: imageRef({ path: "attachments/z.png", filename: "z.png" }) },
+			{ type: "text", text: " please" },
+			{ type: "data-attachment", data: imageRef() },
+			{ type: "data-attachment", data: { path: "attachments/r.pdf", mediaType: "application/pdf", filename: "report.pdf", size: 20 } },
 		]);
 	});
 
@@ -176,16 +170,16 @@ describe("draftToParts", () => {
 		]);
 	});
 
-	test("uploading chips are skipped, a mentioned shelf image is not repeated", () => {
-		const parts = draftToParts(draft([text("a "), chip(uploadingChip)], [imageChip(), uploadingChip]));
-		expect(parts).toEqual([{ type: "text", text: "a" }, { type: "data-attachment", data: imageRef() }]);
+	test("a file still uploading is not sent", () => {
+		expect(draftToParts(draft([text("a ")], [imageChip(), uploadingChip]))).toEqual([
+			{ type: "text", text: "a" },
+			{ type: "data-attachment", data: imageRef() },
+		]);
 	});
 
 	test("speech and transcript fields ride through", () => {
-		const parts = draftToParts(draft([chip(imageChip({ speech: true, transcript: "hello" }))]));
-		expect(parts).toEqual([
-			{ type: "data-attachment", data: { ...imageRef({ speech: true, transcript: "hello" }), inline: true } },
-		]);
+		const ref = { speech: true, transcript: "hello" };
+		expect(draftToParts(draft([], [imageChip(ref)]))).toEqual([{ type: "data-attachment", data: imageRef(ref) }]);
 	});
 });
 
@@ -209,12 +203,11 @@ describe("unsentRemainder", () => {
 		expect(unsentRemainder(current, sent)).toEqual(draft([text(" world"), chip(noteChip)], [imageChip()]));
 	});
 
-	test("an item prefix leaves the rest and drops the sent shelf images", () => {
-		const current = draft([text("hi "), chip(imageChip()), text(" and "), chip(noteChip)], [imageChip({ path: "attachments/z.png", filename: "z.png" })]);
-		const sent = draft([text("hi "), chip(imageChip())], [imageChip()]);
-		expect(unsentRemainder(current, sent)).toEqual(
-			draft([text(" and "), chip(noteChip)], [imageChip({ path: "attachments/z.png", filename: "z.png" })]),
-		);
+	test("an item prefix leaves the rest and drops the sent files", () => {
+		const kept = imageChip({ path: "attachments/z.png", filename: "z.png" });
+		const current = draft([text("hi "), chip(noteChip), text(" and more")], [imageChip(), pdfChip(), kept]);
+		const sent = draft([text("hi "), chip(noteChip)], [imageChip(), pdfChip()]);
+		expect(unsentRemainder(current, sent)).toEqual(draft([text(" and more")], [kept]));
 	});
 
 	test("a non-prefix returns the current draft", () => {
@@ -236,7 +229,7 @@ describe("draftFromMessages", () => {
 		expect(out).toEqual(draft([text("a\n\nb\n\nc")]));
 	});
 
-	test("unflagged images go to the shelf, other unflagged chips follow the text with a space", () => {
+	test("unflagged files go to the shelf, other unflagged chips follow the text with a space", () => {
 		const out = draftFromMessages([
 			message([
 				{ type: "text", text: "see this" },
@@ -250,11 +243,10 @@ describe("draftFromMessages", () => {
 			draft(
 				[
 					text("see this "),
-					chip(pdfChip()),
 					chip(noteChip),
 					chip(tempSkillChip),
 				],
-				[imageChip()],
+				[imageChip(), pdfChip()],
 			),
 		);
 	});
@@ -270,7 +262,7 @@ describe("draftFromMessages", () => {
 		expect(out).toEqual(draft([text("ends space "), chip(noteChip), chip(skillChip)]));
 	});
 
-	test("flagged parts become chips in place", () => {
+	test("flagged notes become chips in place, and a flagged file leaves its name", () => {
 		const out = draftFromMessages([
 			message([
 				{ type: "text", text: "look " },
@@ -280,7 +272,7 @@ describe("draftFromMessages", () => {
 				{ type: "text", text: "please" },
 			]),
 		]);
-		expect(out).toEqual(draft([text("look "), chip(imageChip()), text(" and "), chip(noteChip), text("please")], [imageChip()]));
+		expect(out).toEqual(draft([text("look a.png and "), chip(noteChip), text("please")], [imageChip()]));
 	});
 
 	test("malformed refs and parts are skipped", () => {
@@ -305,18 +297,15 @@ describe("draftFromMessages", () => {
 		const d = normalizeDraft(
 			draft(
 				[
-					text("look "),
-					chip(imageChip()),
-					text(" and\n"),
+					text("look and\n"),
 					chip(noteChip),
-					chip(pdfChip({ sha256: "a".repeat(64) })),
 					chip(skillChip),
 					chip(tempSkillChip),
 				],
-				[imageChip({ path: "attachments/z.png", filename: "z.png" })],
+				[pdfChip({ sha256: "a".repeat(64) }), imageChip()],
 			),
 		);
-		expect(draftToParts(d)[0]).toEqual({ type: "text", text: "look " });
+		expect(draftToParts(d)[0]).toEqual({ type: "text", text: "look and\n" });
 		expect(sameDraft(draftFromMessages([draftToParts(d)]), d)).toBe(true);
 	});
 });
@@ -326,8 +315,13 @@ describe("joinDrafts", () => {
 		const a = draft([text("a")], [imageChip()]);
 		const b = draft([chip(noteChip), text("b")], [imageChip({ path: "attachments/z.png", filename: "z.png" })]);
 		expect(joinDrafts(a, b)).toEqual(
-			draft([text("a"), text("\n\n"), chip(noteChip), text("b")], [imageChip(), imageChip({ path: "attachments/z.png", filename: "z.png" })]),
+			draft([text("a\n\n"), chip(noteChip), text("b")], [imageChip(), imageChip({ path: "attachments/z.png", filename: "z.png" })]),
 		);
+	});
+
+	test("joining only files adds no blank lines", () => {
+		expect(joinDrafts(textDraft("x"), draft([], [imageChip()]))).toEqual(draft([text("x")], [imageChip()]));
+		expect(joinDrafts(draft([], [imageChip()]), textDraft("x"))).toEqual(draft([text("x")], [imageChip()]));
 	});
 
 	test("an empty side returns the other", () => {

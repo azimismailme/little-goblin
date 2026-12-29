@@ -2035,6 +2035,9 @@ h6.md-h {
 	font-size: 15px;
 	line-height: 1.6;
 }
+.msg-edit .box-shelf {
+	padding: 0.15rem 0 0.45rem;
+}
 .msg-edit .message-box-host:focus-within {
 	border-color: color-mix(in oklab, var(--app-fg) 30%, transparent);
 }
@@ -3146,21 +3149,22 @@ button.pathchip:hover svg {
 	background: var(--app-hover);
 	color: var(--app-fg);
 }
-.goblin-chip.uploading {
-	border-style: dashed;
+.message-box .goblin-chip,
+.message-box .goblin-chip-icon {
+	display: inline;
 }
-.goblin-chip.uploading .goblin-chip-icon {
-	position: relative;
-	color: transparent;
+.message-box .goblin-chip {
+	white-space: normal;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
 }
-.goblin-chip.uploading .goblin-chip-icon::after {
+.message-box .goblin-chip-icon {
+	margin-inline-end: 0.25rem;
+}
+.message-box .goblin-chip::after {
 	content: "";
-	position: absolute;
-	inset: 0;
-	border: 1.5px solid var(--app-fg-subtle);
-	border-top-color: transparent;
-	border-radius: 999px;
-	animation: box-spin 0.8s linear infinite;
+	display: inline-block;
+	width: 1px;
 }
 @keyframes box-spin {
 	to {
@@ -3170,58 +3174,107 @@ button.pathchip:hover svg {
 .box-shelf {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.35rem;
-	padding: 0.35rem 0.5rem 0;
+	gap: 0.5rem;
+	max-height: 9rem;
+	overflow-y: auto;
+	margin: 0;
+	padding: 0.5rem 0.5rem 0.15rem;
+	list-style: none;
 }
-.box-shelf-thumb {
+.box-shelf-item {
 	position: relative;
-	width: 2.2rem;
-	height: 2.2rem;
-	border: 1px solid var(--app-border);
-	border-radius: 6px;
+	display: flex;
+	align-items: center;
+	max-width: min(16rem, 100%);
+	height: 3.5rem;
+	border: 1px solid var(--app-control-border);
+	border-radius: 12px;
 	overflow: hidden;
-	background: var(--app-gray-100);
+	background: var(--app-bg);
+}
+.box-shelf-item.image {
+	width: 3.5rem;
 	flex: none;
 }
-.box-shelf-thumb img {
+.box-shelf-open {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	min-width: 0;
+	height: 100%;
+	padding: 0 2.25rem 0 0.7rem;
+	font-size: 13px;
+	color: var(--app-fg);
+	cursor: pointer;
+}
+.box-shelf-item.image .box-shelf-open {
+	width: 100%;
+	justify-content: center;
+	padding: 0;
+}
+.box-shelf-open:focus-visible,
+.box-shelf-remove:focus-visible {
+	outline: 2px solid var(--app-accent);
+	outline-offset: -2px;
+}
+.box-shelf-open img {
 	display: block;
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
 }
-.box-shelf-empty {
-	display: block;
-	width: 100%;
-	height: 100%;
+.box-shelf-icon {
+	display: inline-flex;
+	flex: none;
+	width: 1rem;
+	height: 1rem;
+	color: var(--app-fg-muted);
 }
-.box-shelf-thumb[data-state="uploading"] .box-shelf-empty {
-	margin: 30% auto;
-	width: 40%;
-	height: 40%;
-	border: 1.5px solid var(--app-fg-subtle);
+.box-shelf-item[data-state="uploading"] img {
+	opacity: 0.45;
+}
+.box-shelf-item[data-state="uploading"]::before {
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 0.7rem;
+	width: 1rem;
+	height: 1rem;
+	margin-block: auto;
+	border: 1.5px solid var(--app-fg-muted);
 	border-top-color: transparent;
 	border-radius: 999px;
+	pointer-events: none;
 	animation: box-spin 0.8s linear infinite;
 }
-.box-shelf-thumb button {
+.box-shelf-item.image[data-state="uploading"]::before {
+	inset: 0;
+	margin: auto;
+}
+.box-shelf-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.box-shelf-remove {
 	position: absolute;
 	top: 0;
 	right: 0;
-	width: 1rem;
-	height: 1rem;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	font-size: 11px;
-	line-height: 1;
-	color: var(--app-fg-muted);
-	background: var(--app-bg);
-	border: 1px solid var(--app-border);
-	border-radius: 0 0 0 999px;
+	display: grid;
+	place-items: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	color: var(--app-fg);
 	cursor: pointer;
 }
-.box-shelf-thumb button:hover {
-	color: var(--app-fg);
+.box-shelf-remove svg {
+	box-sizing: content-box;
+	padding: 3px;
+	border: 1px solid var(--app-control-border);
+	border-radius: 999px;
+	background: var(--app-bg);
+}
+.box-shelf-remove:hover svg {
+	background: var(--app-gray-200);
 }
 .chip-pop {
 	z-index: 80;
@@ -3280,25 +3333,18 @@ button.pathchip:hover svg {
 	align-items: center;
 	padding: 0 0.15rem;
 }
-@media (min-width: 721px) {
-	.composer-bar {
-		flex-wrap: wrap;
-	}
+.composer-bar > :not(.model-knob) {
+	flex-shrink: 0;
 }
-@media (max-width: 720px) {
-	.composer-bar > :not(.model-knob) {
-		flex-shrink: 0;
-	}
-	.composer-bar > .model-knob {
-		flex-shrink: 1;
-		min-width: 0;
-	}
-	.model-knob .knob-btn {
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
+.composer-bar > .model-knob {
+	flex-shrink: 1;
+	min-width: 0;
+}
+.model-knob .knob-btn {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 /* Queue and Send ride in one group at the bar's end: a wrapped bar
    carries them to the next row together, and the free space gathers
@@ -10956,52 +11002,26 @@ button.goblin-panel-row:hover {
 		margin-top: 0.15rem;
 	}
 	.composer {
-		display: flex;
-		flex-direction: row;
-		flex-wrap: wrap;
-		align-items: flex-end;
-		gap: 0.25rem 0.4rem;
-		border-radius: 28px;
-		padding: 0.5rem 0.6rem;
-	}
-	.composer > * {
-		order: -1;
-		flex-basis: 100%;
-	}
-	.composer > .message-box-host {
-		order: 1;
-		flex: 1 1 12rem;
-		min-width: 0;
-		align-self: center;
-	}
-	.composer[data-tall] > .message-box-host {
-		order: -1;
-		flex-basis: 100%;
-	}
-	.composer .message-box {
-		min-height: 2rem;
-		padding: 0.3rem 0.4rem;
-	}
-	.composer .box-placeholder {
-		top: 0.3rem;
-		left: 0.4rem;
-	}
-	.composer > .composer-bar {
-		display: contents;
-	}
-	.composer-bar > * {
-		order: 2;
-	}
-	.composer-bar > .composer-add {
-		order: 0;
+		border-radius: 22px;
+		padding: 0.35rem 0.6rem 0.5rem;
 	}
 	.composer-bar > .composer-mic {
-		order: 3;
+		order: 1;
 		margin-left: auto;
 	}
-	.composer-bar > .composer-send {
-		order: 4;
-		margin-left: 0;
+	.composer-bar > .composer-send,
+	.composer-bar > .stop-btn {
+		order: 2;
+		margin-left: 0.35rem;
+	}
+	main[data-narrow] .composer-bar .ctx-label {
+		display: none;
+	}
+	main[data-narrow] .composer-bar .ctx-ring {
+		display: block;
+	}
+	main[data-cramped] .composer-bar {
+		flex-wrap: wrap;
 	}
 }
 @media (min-width: 721px) and (hover: hover) {
