@@ -42,7 +42,6 @@ import type {
 } from "../../../src/http/app-wire.ts";
 
 const openBoxes = new Map<string, (chips: Chip[]) => void>();
-const ONE_LINE_BOX_PX = 44;
 
 function keepForLater(scope: string, chips: Chip[]): void {
 	const open = openBoxes.get(scope);
@@ -453,20 +452,7 @@ export function Composer({
 			keepForLater(draftScope, chips);
 			return;
 		}
-		const existing = boxRef.current.getDraft();
-		const incoming = chips.filter((chip) => {
-			if (chip.kind !== "file" || chip.state !== "ready") return true;
-			return (
-				!existing.items.some(
-					(item) =>
-						item.type === "chip" &&
-						item.chip.kind === "file" &&
-						item.chip.state === "ready" &&
-						item.chip.ref.path === chip.ref.path,
-				) && !existing.shelf.some((file) => file.state === "ready" && file.ref.path === chip.ref.path)
-			);
-		});
-		if (incoming.length > 0) runBox(() => boxRef.current?.insertChips(incoming));
+		runBox(() => boxRef.current?.insertChips(chips));
 	};
 	const insertChipsLatest = useRef(insertChips);
 	insertChipsLatest.current = insertChips;
@@ -547,13 +533,7 @@ export function Composer({
 		if (sendNote !== null && currentUploadState !== sendNote) clearSendNote();
 	}, [clearSendNote, currentUploadState, sendNote]);
 	const formRef = useRef<HTMLFormElement | null>(null);
-	const fitBox = (empty: boolean) => {
-		const form = formRef.current;
-		form?.removeAttribute("data-tall");
-		if (!empty && (form?.querySelector<HTMLElement>(".message-box")?.offsetHeight ?? 0) > ONE_LINE_BOX_PX) form?.setAttribute("data-tall", "");
-	};
 	const onBoxChange = (next: Draft) => {
-		fitBox(next.shelf.length === 0 && next.items.every((item) => item.type === "text" && item.text.trim() === ""));
 		if (mountSync.current) {
 			mountSync.current = false;
 			return;
@@ -602,7 +582,6 @@ export function Composer({
 	}, [draftRestore]);
 	useLayoutEffect(() => {
 		const form = formRef.current;
-		if ((form?.querySelector<HTMLElement>(".message-box")?.offsetHeight ?? 0) > ONE_LINE_BOX_PX) form?.setAttribute("data-tall", "");
 		return () => {
 			const focused = document.activeElement;
 			if (focused?.classList.contains("message-box") === true && form?.contains(focused) === true) leaveFocus(draftScope);

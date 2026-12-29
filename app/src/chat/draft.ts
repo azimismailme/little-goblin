@@ -185,38 +185,66 @@ function sameChip(a: Chip, b: Chip): boolean {
 	return false;
 }
 
-export function normalizeDraft(draft: Draft): Draft {
+export function chipName(chip: Chip): string {
+	if (chip.kind === "quote") return chip.comment ?? chip.text.replace(/\s+/g, " ").trim();
+	if (chip.kind === "note") return chip.title === "" ? "note" : chip.title;
+	if (chip.kind === "skill") {
+		if ("name" in chip.ref) return chip.ref.name === "" ? "skill" : chip.ref.name;
+		const segs = chip.ref.path.split("/").filter(Boolean);
+		return segs[segs.length - 2] ?? "skill";
+	}
+	const filename = chip.state === "ready" ? chip.ref.filename : chip.filename;
+	return filename === "" ? "file" : filename;
+}
+
+export function liftFiles(source: DraftItem[]): { items: DraftItem[]; files: FileChip[] } {
 	const items: DraftItem[] = [];
-	for (const item of draft.items) {
+	const files: FileChip[] = [];
+	let dropped = false;
+	const pushText = (text: string) => {
+		if (text === "") return;
+		const last = items[items.length - 1];
+		if (last?.type === "text") items[items.length - 1] = { type: "text", text: last.text + text };
+		else items.push({ type: "text", text });
+	};
+	const atGap = () => {
+		const last = items[items.length - 1];
+		return last === undefined || (last.type === "text" && /\s$/.test(last.text));
+	};
+	const midLine = () => {
+		const last = items[items.length - 1];
+		if (last === undefined) return false;
+		if (last.type === "chip") return true;
+		const line = last.text.slice(last.text.lastIndexOf("\n") + 1);
+		return line.trim() !== "" || (items.length > 1 && !last.text.includes("\n"));
+	};
+	for (const item of source) {
 		if (item.type === "text") {
-			if (item.text === "") continue;
-			const last = items[items.length - 1];
-			if (last !== undefined && last.type === "text") {
-				items[items.length - 1] = { type: "text", text: last.text + item.text };
-				continue;
-			}
+			pushText(dropped && atGap() ? item.text.replace(/^ /, "") : item.text);
+			dropped = false;
+			continue;
+		}
+		if (item.chip.kind !== "file") {
 			items.push(item);
+			dropped = false;
 			continue;
 		}
-		items.push(item);
+		files.push(item.chip);
+		if (midLine()) pushText(`${atGap() ? "" : " "}${chipName(item.chip)}`);
+		else dropped = true;
 	}
-	const shelf: FileChip[] = [];
+	return { items, files };
+}
+
+export function normalizeDraft(draft: Draft): Draft {
+	const { items, files } = liftFiles(draft.items);
 	const seen = new Set<string>();
-	const itemChips = draft.items.flatMap((i) =>
-		i.type === "chip" && i.chip.kind === "file" ? [i.chip] : [],
-	);
-	const itemKeys = new Set(itemChips.map(chipKey));
-	for (const chip of [...draft.shelf, ...itemChips]) {
+	const shelf = [...draft.shelf, ...files].filter((chip) => {
 		const key = chipKey(chip);
-		if (!isImageChip(chip)) {
-			if (!itemKeys.has(key)) items.push({ type: "chip", chip });
-			itemKeys.add(key);
-			continue;
-		}
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return false;
 		seen.add(key);
-		shelf.push(chip);
-	}
+		return true;
+	});
 	return { items, shelf };
 }
 
@@ -280,24 +308,13 @@ export function unsentRemainder(current: Draft, sent: Draft): Draft {
 	const items: DraftItem[] = [];
 	if (tail !== null && tail !== "") items.push({ type: "text", text: tail });
 	items.push(...live.items.slice(consumed));
-	const sentKeys = new Set([
-		...gone.items.flatMap((i) =>
-			i.type === "chip" && i.chip.kind === "file" && isImageChip(i.chip) ? [chipKey(i.chip)] : [],
-		),
-		...gone.shelf.flatMap((c) => (isImageChip(c) ? [chipKey(c)] : [])),
-	]);
+	const sentKeys = new Set(gone.shelf.map(chipKey));
 	const shelf = live.shelf.filter((chip) => !sentKeys.has(chipKey(chip)));
 	return { items, shelf };
 }
 
 function chipToPart(chip: Chip): UIMessage["parts"][number] | null {
-	if (chip.kind === "file") {
-		if (chip.state !== "ready") return null;
-		return {
-			type: "data-attachment",
-			data: { ...chip.ref, inline: true },
-		};
-	}
+	if (chip.kind === "file") return null;
 	if (chip.kind === "note") {
 		return {
 			type: "data-note",
@@ -314,7 +331,8 @@ function chipToPart(chip: Chip): UIMessage["parts"][number] | null {
 export function draftToParts(draft: Draft): UIMessage["parts"] {
 	const expanded: DraftItem[] = [];
 	let previousWasQuote = false;
-	for (const item of draft.items) {
+	const source = normalizeDraft(draft);
+	for (const item of source.items) {
 		if (item.type === "chip" && item.chip.kind === "quote") {
 			const previous = expanded[expanded.length - 1];
 			if (previous?.type === "text") {
@@ -339,7 +357,7 @@ export function draftToParts(draft: Draft): UIMessage["parts"] {
 		previousWasQuote = false;
 	}
 	const normalized = normalizeDraft({
-		...draft,
+		...source,
 		items: expanded,
 	});
 	const sendable = normalized.items.filter(
@@ -369,17 +387,8 @@ export function draftToParts(draft: Draft): UIMessage["parts"] {
 		const part = chipToPart(item.chip);
 		if (part !== null) parts.push(part);
 	}
-	const mentioned = new Set(
-		items
-			.filter(
-				(i): i is { type: "chip"; chip: FileChip & { state: "ready" } } =>
-					i.type === "chip" && i.chip.kind === "file" && i.chip.state === "ready",
-			)
-			.map((i) => i.chip.ref.path),
-	);
 	for (const chip of normalized.shelf) {
-		if (chip.state !== "ready" || mentioned.has(chip.ref.path)) continue;
-		parts.push({ type: "data-attachment", data: chip.ref });
+		if (chip.state === "ready") parts.push({ type: "data-attachment", data: chip.ref });
 	}
 	return parts;
 }
@@ -415,7 +424,6 @@ function attachmentChip(data: Record<string, unknown>): FileChip | null {
 export function draftFromMessages(messages: UIMessage["parts"][]): Draft {
 	const items: DraftItem[] = [];
 	const shelf: FileChip[] = [];
-	const shelfKeys = new Set<string>();
 	const appendText = (text: string, sep: string) => {
 		const last = items[items.length - 1];
 		if (last !== undefined && last.type === "text") {
@@ -452,15 +460,8 @@ export function draftFromMessages(messages: UIMessage["parts"][]): Draft {
 			if (part.type === "data-attachment") {
 				const chip = attachmentChip(data);
 				if (chip === null) continue;
-				if (!inline && isImageChip(chip)) {
-					const key = chipKey(chip);
-					if (!shelfKeys.has(key)) {
-						shelfKeys.add(key);
-						shelf.push(chip);
-					}
-					continue;
-				}
-				(inline ? items : trailing).push({ type: "chip", chip });
+				shelf.push(chip);
+				if (inline) items.push({ type: "chip", chip });
 				continue;
 			}
 			if (part.type === "data-note") {
@@ -501,5 +502,6 @@ export function joinDrafts(a: Draft, b: Draft): Draft {
 	const y = normalizeDraft(b);
 	if (isEmptyDraft(x)) return y;
 	if (isEmptyDraft(y)) return x;
-	return { items: [...x.items, { type: "text", text: "\n\n" }, ...y.items], shelf: [...x.shelf, ...y.shelf] };
+	const gap: DraftItem[] = x.items.length > 0 && y.items.length > 0 ? [{ type: "text", text: "\n\n" }] : [];
+	return normalizeDraft({ items: [...x.items, ...gap, ...y.items], shelf: [...x.shelf, ...y.shelf] });
 }

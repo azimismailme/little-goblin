@@ -17,7 +17,8 @@ ab upload 'input[type=file]' /path/to/report.txt /path/to/pic.png
 ab click 'button[aria-label="Send"]'
 ```
 
-Proof: each file is a chip in the sent message, an image also shows as a
-tile, and `${URL}files` lists both with size and type. An empty file is refused
+Proof: before the send, each file shows once above the text, never in it, and
+Backspace at the start of the text removes the last one. Each file shows under
+the text of the sent message, and `${URL}files` lists both with size and type. An empty file is refused
 with "failed to upload: the file is empty" above the box. Open **SOUL.md** to
 read it; **‹ Files** goes back.
