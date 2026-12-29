@@ -11023,6 +11023,9 @@ button.goblin-panel-row:hover {
 	main[data-cramped] .composer-bar {
 		flex-wrap: wrap;
 	}
+	main[data-cramped] .composer-bar > .model-knob {
+		max-width: 7rem;
+	}
 }
 @media (min-width: 721px) and (hover: hover) {
 	.msg-foot .msg-meta {
