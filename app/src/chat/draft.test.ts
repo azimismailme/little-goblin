@@ -275,6 +275,18 @@ describe("draftFromMessages", () => {
 		expect(out).toEqual(draft([text("look a.png and "), chip(noteChip), text("please")], [imageChip()]));
 	});
 
+	test("files keep the order they were sent in, inside the text or after it", () => {
+		const second = imageRef({ path: "attachments/b.png", filename: "b.png" });
+		const out = draftFromMessages([
+			message([
+				{ type: "data-attachment", data: { ...imageRef(), inline: true } },
+				{ type: "text", text: " first or second?" },
+				{ type: "data-attachment", data: second },
+			]),
+		]);
+		expect(out.shelf).toEqual([imageChip(), imageChip(second)]);
+	});
+
 	test("malformed refs and parts are skipped", () => {
 		const out = draftFromMessages([
 			message([

@@ -359,7 +359,8 @@ too (below).
 **Files sit above the text; quotes and skills sit in it (ruling
 2026-12-28, #1388; replaces the inline file chip of 2026-11-25, #942).** Each
 attached file or image shows once, above the text, with an ×. Backspace at the
-start of the text removes the last one; a held Backspace stops at the text. An
+start of the text removes the last one; a held Backspace stops at the text.
+Undo and redo cover files and text in one order. An
 image used to show twice, as a chip and a thumbnail: Backspace removed only
 the chip, the image was still sent, and on a phone a long file name in the
 text pushed the cursor onto the wrong line. Accepted cost: a file can no

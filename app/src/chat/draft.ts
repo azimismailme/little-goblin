@@ -460,8 +460,8 @@ export function draftFromMessages(messages: UIMessage["parts"][]): Draft {
 			if (part.type === "data-attachment") {
 				const chip = attachmentChip(data);
 				if (chip === null) continue;
+				shelf.push(chip);
 				if (inline) items.push({ type: "chip", chip });
-				else shelf.push(chip);
 				continue;
 			}
 			if (part.type === "data-note") {

@@ -12,8 +12,9 @@ import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import type { Node as PMNode} from "@milkdown/kit/prose/model";
 import { Fragment, Schema, Slice } from '@milkdown/kit/prose/model';
 import type { DOMOutputSpec } from '@milkdown/kit/prose/model';
-import { EditorState, NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
+import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
 import type { Transaction } from '@milkdown/kit/prose/state';
+import { Step, StepMap, StepResult } from "@milkdown/kit/prose/transform";
 import { EditorView } from "@milkdown/kit/prose/view";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { baseKeymap, splitBlock } from "@milkdown/kit/prose/commands";
@@ -27,7 +28,7 @@ import { openPhoto } from "../photoViewer.tsx";
 import type { Photo } from "../photoViewer.tsx";
 import { isButtonElement, isElement, matchesOf } from "../domTarget.ts";
 import { resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
-import { chipKey, chipName, isImageChip, liftFiles, normalizeDraft, parseChip, sameDraft } from './draft.ts';
+import { chipKey, chipName, emptyDraft, isImageChip, liftFiles, normalizeDraft, parseChip, sameDraft } from './draft.ts';
 import type { Chip, Draft, DraftItem, FileChip } from './draft.ts';
 import { quoteBlock } from "./QuoteFab.tsx";
 
@@ -157,6 +158,53 @@ const boxSchema = new Schema({
 		},
 	},
 });
+
+class ShelfStep extends Step {
+	constructor(
+		readonly before: FileChip[],
+		readonly after: FileChip[],
+	) {
+		super();
+	}
+	override apply(doc: PMNode) {
+		return StepResult.ok(doc);
+	}
+	override getMap() {
+		return StepMap.empty;
+	}
+	override invert() {
+		return new ShelfStep(this.after, this.before);
+	}
+	override map() {
+		return this;
+	}
+	override toJSON() {
+		return { stepType: "shelf", before: this.before, after: this.after };
+	}
+}
+
+const shelfKey = new PluginKey<FileChip[]>("shelf");
+
+function shelfPlugin(initial: FileChip[]): Plugin<FileChip[]> {
+	return new Plugin<FileChip[]>({
+		key: shelfKey,
+		state: {
+			init: () => initial,
+			apply: (tr, shelf) => tr.steps.reduce((current, step) => (step instanceof ShelfStep ? step.after : current), shelf),
+		},
+	});
+}
+
+function shelfOf(state: EditorState): FileChip[] {
+	return shelfKey.getState(state) ?? [];
+}
+
+function withShelf(state: EditorState, tr: Transaction, next: FileChip[]): Transaction {
+	const before = shelfOf(state);
+	const { shelf } = normalizeDraft({ items: [], shelf: next });
+	if (!sameDraft({ items: [], shelf: before }, { items: [], shelf })) tr.step(new ShelfStep(before, shelf));
+	return tr;
+}
 
 const viewBoxes = new WeakMap<Element, EditorView>();
 
@@ -299,8 +347,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	const wrapRef = useRef<HTMLDivElement | null>(null);
 	const viewRef = useRef<EditorView | null>(null);
 	const hadFocusRef = useRef(false);
-	const shelfRef = useRef<FileChip[]>(normalizeDraft(initial ?? { items: [], shelf: [] }).shelf);
-	const [shelf, setShelf] = useState<FileChip[]>(shelfRef.current);
+	const [shelf, setShelf] = useState<FileChip[]>(() => normalizeDraft(initial ?? { items: [], shelf: [] }).shelf);
 	const lastDeleteAt = useRef(0);
 	const [pop, setPop] = useState<PopState | null>(null);
 	const [showPlaceholder, setShowPlaceholder] = useState(
@@ -328,20 +375,14 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	onGoToQuoteRef.current = onGoToQuote;
 	onUploadFailedRef.current = onUploadFailed;
 
-	const setShelfBoth = (next: FileChip[]) => {
-		shelfRef.current = next;
-		setShelf(next);
-	};
-
 	const removeLastFile = (view: EditorView, repeat: boolean): boolean => {
 		const now = performance.now();
 		const held = repeat || now - lastDeleteAt.current < HELD_KEY_MS;
 		lastDeleteAt.current = now;
-		if (held || view.composing || shelfRef.current.length === 0) return false;
+		if (held || view.composing || shelfOf(view.state).length === 0) return false;
 		const selection = view.state.selection;
 		if (!(selection instanceof TextSelection) || selection.$cursor?.pos !== 1) return false;
-		setShelfBoth(shelfRef.current.slice(0, -1));
-		syncRef.current();
+		view.dispatch(withShelf(view.state, view.state.tr, shelfOf(view.state).slice(0, -1)));
 		return true;
 	};
 
@@ -378,16 +419,22 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		const view = viewRef.current;
 		if (view === null) return;
 		const failures = new Map<string, string>();
-		for (const chip of shelfRef.current) {
+		const files = shelfOf(view.state);
+		for (const chip of files) {
 			const message = uploadFailure(chip);
 			const key = chipKey(chip);
 			if (message === null || reportedRef.current.has(key)) continue;
 			reportedRef.current.add(key);
 			failures.set(key, message);
 		}
-		const draft = resolveDraft({ items: itemsFromDoc(view.state.doc), shelf: shelfRef.current });
-		if (!sameDraft({ items: [], shelf: draft.shelf }, { items: [], shelf: shelfRef.current }))
-			setShelfBoth(draft.shelf);
+		const draft = resolveDraft({ items: itemsFromDoc(view.state.doc), shelf: files });
+		const resolved = withShelf(view.state, view.state.tr, draft.shelf);
+		if (resolved.steps.length > 0) {
+			view.dispatch(resolved.setMeta("addToHistory", false));
+			for (const message of failures.values()) onUploadFailedRef.current?.(message);
+			return;
+		}
+		setShelf(files);
 		setShowPlaceholder(draft.items.every((i) => i.type === "text" && i.text.trim() === ""));
 		onChangeRef.current?.(draft);
 		syncPopover(view);
@@ -415,6 +462,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		const state = EditorState.create({
 			doc: docFromDraft(initial ?? { items: [], shelf: [] }),
 			plugins: [
+				shelfPlugin(shelf),
 				history(),
 				keymap({ "Mod-z": undo, "Mod-y": redo, "Shift-Mod-z": redo }),
 				keymap({
@@ -518,8 +566,8 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				if (html !== "" && html.includes("data-goblin-chip")) {
 					const text = data?.getData("text/plain") ?? "";
 					const { items, files } = liftFiles(itemsFromChippedHtml(html, text));
-					setShelfBoth(normalizeDraft({ items: [], shelf: [...shelfRef.current, ...files] }).shelf);
-					view.dispatch(view.state.tr.replaceSelection(sliceFromItems(items)));
+					const tr = view.state.tr.replaceSelection(sliceFromItems(items));
+					view.dispatch(withShelf(view.state, tr, [...shelfOf(view.state), ...files]));
 					return true;
 				}
 				const text = data?.getData("text/plain");
@@ -573,10 +621,11 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	};
 
 	const removeShelfChip = (chip: FileChip, fromKeyboard: boolean) => {
+		const view = viewRef.current;
+		if (view === null) return;
 		const key = chipKey(chip);
-		setShelfBoth(shelfRef.current.filter((c) => chipKey(c) !== key));
-		syncRef.current();
-		if (fromKeyboard) viewRef.current?.focus();
+		view.dispatch(withShelf(view.state, view.state.tr, shelfOf(view.state).filter((c) => chipKey(c) !== key)));
+		if (fromKeyboard) view.focus();
 	};
 
 	useImperativeHandle(
@@ -584,25 +633,23 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		() => ({
 			getDraft: () => {
 				const view = viewRef.current;
-				if (view === null) return normalizeDraft({ items: [], shelf: shelfRef.current });
-				return resolveDraft(normalizeDraft({ items: itemsFromDoc(view.state.doc), shelf: shelfRef.current }));
+				if (view === null) return emptyDraft();
+				return resolveDraft({ items: itemsFromDoc(view.state.doc), shelf: shelfOf(view.state) });
 			},
 			setDraft: (draft: Draft) => {
 				const view = viewRef.current;
 				if (view === null) return;
 				const resolved = normalizeDraft(draft);
-				setShelfBoth(resolved.shelf);
 				const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, docFromDraft(resolved).content);
 				tr.setSelection(TextSelection.near(tr.doc.resolve(Math.max(0, tr.doc.content.size - 1)), -1));
-				view.dispatch(tr);
+				view.dispatch(withShelf(view.state, tr, resolved.shelf));
 			},
 			insertChips: (chips: Chip[]) => {
 				const view = viewRef.current;
 				if (view === null) return;
 				const files = chips.filter((chip) => chip.kind === "file");
 				if (files.length > 0) {
-					setShelfBoth(normalizeDraft({ items: [], shelf: [...shelfRef.current, ...files] }).shelf);
-					syncRef.current();
+					view.dispatch(withShelf(view.state, view.state.tr, [...shelfOf(view.state), ...files]));
 				}
 				for (const chip of chips) {
 					if (chip.kind === "file") continue;
@@ -637,8 +684,8 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				if (blocks.length > 0 && !currentEmpty)
 					blocks.push(boxSchema.nodes.paragraph.create());
 				if (!currentEmpty || blocks.length === 0) current.forEach((child) => blocks.push(child));
-				setShelfBoth(normalizeDraft({ items: [], shelf: [...shelfRef.current, ...resolved.shelf] }).shelf);
-				view.dispatch(view.state.tr.replaceWith(0, current.content.size, Fragment.fromArray(blocks)));
+				const tr = view.state.tr.replaceWith(0, current.content.size, Fragment.fromArray(blocks));
+				view.dispatch(withShelf(view.state, tr, [...resolved.shelf, ...shelfOf(view.state)]));
 			},
 			appendText: (text: string) => {
 				const view = viewRef.current;

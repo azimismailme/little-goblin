@@ -752,6 +752,32 @@ describe("MessageBox", () => {
 		expect(seen.at(-1)).toEqual({ items: [{ type: "text", text: "hi" }], shelf: [{ ...imageChip }] });
 	});
 
+	test("undo and redo take files and words in the order they were added", async () => {
+		const finish = Promise.withResolvers<Response>();
+		globalThis.fetch = (() => finish.promise) as unknown as typeof fetch;
+		const box = await mount();
+		await edit((v) => v.dispatch(v.state.tr.insertText("hi")));
+		await act(async () => box.insertChips([startUpload("token", new File([new Uint8Array([1])], "c.txt", { type: "text/plain" }))]));
+		await act(async () => {
+			finish.resolve(Response.json({ ref: { path: "attachments/c.txt", mediaType: "text/plain", filename: "c.txt", size: 1 } }));
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		});
+		expect(box.getDraft().shelf).toMatchObject([{ state: "ready" }]);
+		await act(async () => key("z", { ctrlKey: true }));
+		expect(shelfNames()).toEqual([]);
+		expect(docText()).toBe("hi");
+		await act(async () => key("y", { ctrlKey: true }));
+		expect(shelfNames()).toEqual(["c.txt"]);
+		expect(box.getDraft().shelf).toMatchObject([{ state: "ready" }]);
+		await act(async () => click('button[aria-label="Remove c.txt"]'));
+		expect(shelfNames()).toEqual([]);
+		await act(async () => key("z", { ctrlKey: true }));
+		expect(shelfNames()).toEqual(["c.txt"]);
+		await act(async () => key("z", { ctrlKey: true }));
+		await act(async () => key("z", { ctrlKey: true }));
+		expect(docText()).toBe("");
+	});
+
 	test("an Android keyboard, which sends only beforeinput, also removes the last file", async () => {
 		await mount({ initial: { items: [], shelf: [{ ...imageChip }] } });
 		await act(async () => {
@@ -988,13 +1014,13 @@ describe("MessageBox", () => {
 		expect(docText()).toBe("see ☒ now!?");
 	});
 
-	test("putting a message back keeps its pictures once each", async () => {
+	test("putting a message back keeps its pictures once each, ahead of the newer ones", async () => {
 		const second = { ...imageChip, ref: { ...imageChip.ref, path: "attachments/b.png", filename: "b.png" } };
 		const box = await mount({ initial: { items: [], shelf: [{ ...imageChip }] } });
 		await act(async () => {
-			box.prepend({ items: [{ type: "text", text: "back" }], shelf: [{ ...imageChip }, second] });
+			box.prepend({ items: [{ type: "text", text: "back" }], shelf: [second, { ...imageChip }] });
 		});
-		expect(box.getDraft().shelf).toEqual([{ ...imageChip }, second]);
+		expect(box.getDraft().shelf).toEqual([second, { ...imageChip }]);
 		expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(2);
 	});
 
