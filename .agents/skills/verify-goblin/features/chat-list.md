@@ -7,8 +7,9 @@ the **Archive** page with **Unarchive** and **Delete**.
 
 ## How to get to it (user POV)
 
-The sidebar. The row actions show on hover. **Archive** is in the **You** menu,
-and as **Archived N** under the list.
+The sidebar. The row actions show on hover. **Archived chats** is the box icon
+beside the **Side chats** heading. On phones it is in the **You** menu and as
+**Archived N** under the list.
 
 ## Driving it with agent-browser
 

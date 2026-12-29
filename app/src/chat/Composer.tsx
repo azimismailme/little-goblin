@@ -42,6 +42,7 @@ import type {
 } from "../../../src/http/app-wire.ts";
 
 const openBoxes = new Map<string, (chips: Chip[]) => void>();
+const ONE_LINE_BOX_PX = 44;
 
 function keepForLater(scope: string, chips: Chip[]): void {
 	const open = openBoxes.get(scope);
@@ -142,9 +143,11 @@ export function Composer({
 	const [notesOpen, setNotesOpen] = useState(false);
 	const [notesQuery, setNotesQuery] = useState("");
 	const notes = useNotePins(token, notesTarget ?? null, notesOpen, notesQuery);
+	const [notesUsed, setNotesUsed] = useState(false);
 	const openNotes = (open: boolean) => {
 		setNotesOpen(open);
-		if (!open) setNotesQuery("");
+		if (open) setNotesUsed(true);
+		else setNotesQuery("");
 	};
 	const notesPanel = notesTarget !== undefined && (
 		<NotesPanel
@@ -543,7 +546,14 @@ export function Composer({
 	useEffect(() => {
 		if (sendNote !== null && currentUploadState !== sendNote) clearSendNote();
 	}, [clearSendNote, currentUploadState, sendNote]);
+	const formRef = useRef<HTMLFormElement | null>(null);
+	const fitBox = (empty: boolean) => {
+		const form = formRef.current;
+		form?.removeAttribute("data-tall");
+		if (!empty && (form?.querySelector<HTMLElement>(".message-box")?.offsetHeight ?? 0) > ONE_LINE_BOX_PX) form?.setAttribute("data-tall", "");
+	};
 	const onBoxChange = (next: Draft) => {
+		fitBox(next.shelf.length === 0 && next.items.every((item) => item.type === "text" && item.text.trim() === ""));
 		if (mountSync.current) {
 			mountSync.current = false;
 			return;
@@ -590,9 +600,9 @@ export function Composer({
 		onDraftRestored?.();
 		boxRef.current?.focus("end");
 	}, [draftRestore]);
-	const formRef = useRef<HTMLFormElement | null>(null);
 	useLayoutEffect(() => {
 		const form = formRef.current;
+		if ((form?.querySelector<HTMLElement>(".message-box")?.offsetHeight ?? 0) > ONE_LINE_BOX_PX) form?.setAttribute("data-tall", "");
 		return () => {
 			const focused = document.activeElement;
 			if (focused?.classList.contains("message-box") === true && form?.contains(focused) === true) leaveFocus(draftScope);
@@ -711,104 +721,54 @@ export function Composer({
 				placeholder={placeholder ?? "Message goblin"}
 			/>
 			<div className="composer-bar">
-				{phoneWidth ? (
-					<Menu
-						onAction={(value) => {
-							if (value === "file") fileInput.current?.click();
-							else if (value === "camera") camera.take();
-							else if (value === "skill") setSkillPickerOpen(true);
-							else if (value === "notes") openNotes(true);
-						}}
+				<Menu
+					onAction={(value) => {
+						if (value === "file") fileInput.current?.click();
+						else if (value === "camera") camera.take();
+						else if (value === "skill") setSkillPickerOpen(true);
+						else if (value === "notes") openNotes(true);
+					}}
+				>
+					<MenuTrigger
+						className={`icon-btn composer-add${phoneWidth && notesTarget !== undefined && notes.pins.length > 0 ? " has-pins" : ""}`}
+						aria-label={phoneWidth && notesTarget !== undefined && notes.pins.length > 0
+							? `Add, ${notes.pins.length} ${notes.pins.length === 1 ? "note" : "notes"} pinned`
+							: "Add"}
+						title="Add"
 					>
-						<MenuTrigger
-							className={`icon-btn${notesTarget !== undefined && notes.pins.length > 0 ? " has-pins" : ""}`}
-							aria-label={notesTarget !== undefined && notes.pins.length > 0
-								? `Add, ${notes.pins.length} ${notes.pins.length === 1 ? "note" : "notes"} pinned`
-								: "Add"}
-							title="Add"
+						<svg
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="1.75"
+							strokeLinecap="round"
+							width="16"
+							height="16"
 						>
-							<svg
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.75"
-								strokeLinecap="round"
-								width="16"
-								height="16"
-							>
-								<line x1="12" y1="5" x2="12" y2="19" />
-								<line x1="5" y1="12" x2="19" y2="12" />
-							</svg>
-						</MenuTrigger>
-						<MenuContent className="title-menu">
-							<MenuItem value="file">Attach a file</MenuItem>
-							{camera.available && <MenuItem value="camera">Take a photo</MenuItem>}
-							{notesTarget !== undefined && (
-								<MenuItem value="notes">
-									{notes.pins.length === 0 ? "Notes" : `Notes · ${notes.pins.length} pinned`}
-								</MenuItem>
-							)}
-							<MenuItem value="skill">Invoke a skill</MenuItem>
-						</MenuContent>
-					</Menu>
-				) : (
-					<>
-						<button
-							type="button"
-							className="icon-btn"
-							aria-label="Attach"
-							title="Attach"
-							onClick={() => fileInput.current?.click()}
-						>
-							<svg
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.75"
-								strokeLinecap="round"
-								width="16"
-								height="16"
-							>
-								<line x1="12" y1="5" x2="12" y2="19" />
-								<line x1="5" y1="12" x2="19" y2="12" />
-							</svg>
-						</button>
-						{camera.available && (
-							<button type="button" className="icon-btn" aria-label="Take a photo" title="Take a photo" onClick={camera.take}>
-								<Camera size={16} strokeWidth={1.75} aria-hidden="true" />
-							</button>
-						)}
+							<line x1="12" y1="5" x2="12" y2="19" />
+							<line x1="5" y1="12" x2="19" y2="12" />
+						</svg>
+					</MenuTrigger>
+					<MenuContent className="title-menu">
+						<MenuItem value="file">Attach a file</MenuItem>
+						{camera.available && <MenuItem value="camera">Take a photo</MenuItem>}
 						{notesTarget !== undefined && (
-							<NotesPopover notes={notes} open={notesOpen} onOpenChange={openNotes}>
-								{notesPanel}
-							</NotesPopover>
+							<MenuItem value="notes">
+								{notes.pins.length === 0 ? "Notes" : `Notes · ${notes.pins.length} pinned`}
+							</MenuItem>
 						)}
-						<button
-							type="button"
-							className="icon-btn"
-							aria-label="Invoke a skill"
-							title="Invoke a skill"
-							onClick={() => setSkillPickerOpen(true)}
-						>
-							<svg
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.75"
-								strokeLinecap="round"
-								strokeLinejoin="round"
-								width="16"
-								height="16"
-							>
-								<path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" />
-							</svg>
-						</button>
-					</>
+						<MenuItem value="skill">Invoke a skill</MenuItem>
+					</MenuContent>
+				</Menu>
+				{!phoneWidth && notesTarget !== undefined && (notes.pins.length > 0 || notesUsed) && (
+					<NotesPopover notes={notes} open={notesOpen} onOpenChange={openNotes}>
+						{notesPanel}
+					</NotesPopover>
 				)}
 				{micSupported && (
 					<button
 						type="button"
-						className={recording ? "icon-btn rec-active" : "icon-btn"}
+						className={recording ? "icon-btn composer-mic rec-active" : "icon-btn composer-mic"}
 						aria-label={recording ? "Stop and send" : "Record a voice note"}
 						title={recording ? "Stop and send" : "Record a voice note"}
 						onClick={() => (recording ? stopRecording(false) : void startRecording())}

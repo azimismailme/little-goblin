@@ -1,3 +1,4 @@
+import { PanelRight } from "lucide-react";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 
@@ -25,6 +26,7 @@ export function GoblinFace({
 	onClick,
 	expanded,
 	botName,
+	asPanelToggle = false,
 }: {
 	working: number;
 	needs: number | null;
@@ -32,6 +34,7 @@ export function GoblinFace({
 	onClick: () => void;
 	expanded?: boolean;
 	botName?: string | undefined;
+	asPanelToggle?: boolean;
 }) {
 	const badge = badgeText(needs, failed);
 	return (
@@ -42,7 +45,9 @@ export function GoblinFace({
 			aria-expanded={expanded}
 			onClick={onClick}
 		>
-			{botName === undefined ? <GoblinAvatar size="sm" working={working > 0} /> : <BotAvatar name={botName} />}
+			{asPanelToggle
+				? <PanelRight size={18} strokeWidth={1.75} aria-hidden="true" />
+				: botName === undefined ? <GoblinAvatar size="sm" working={working > 0} /> : <BotAvatar name={botName} />}
 			{badge !== null && <span className="goblin-face-badge">{badge}</span>}
 		</button>
 	);

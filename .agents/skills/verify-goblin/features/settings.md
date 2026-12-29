@@ -9,7 +9,7 @@
 
 ## How to get to it (user POV)
 
-You → Settings, then a row on the left.
+The Settings gear beside Search (phones: You → Settings), then a row on the left.
 
 ## Driving it with agent-browser
 

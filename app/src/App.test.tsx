@@ -456,7 +456,7 @@ describe("rail row actions and the pinned pool", () => {
 
 	const domOrder = (): (string | null)[] =>
 		[...container.querySelectorAll(".conv-title")]
-			.filter((t) => t.textContent !== "Little Goblin")
+			.filter((t) => t.textContent !== "Main chat")
 			.map((t) => t.textContent);
 
 	const rowActions = async (title: string): Promise<string[]> => {
@@ -562,7 +562,7 @@ describe("rail row actions and the pinned pool", () => {
 		expect(await rowActions("fresh chat")).toEqual([]);
 		expect(await rowActions("pinned chat")).toEqual(["Unpin", "Rename", "Archive"]);
 		const link = container.querySelector(".rail-archived");
-		expect(link?.textContent).toBe("Archived 1");
+		expect(link?.getAttribute("aria-label")).toBe("Archived chats, 1");
 
 		// The rail holds no archived rows; the link opens the page.
 		await click(link);
@@ -1504,7 +1504,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 			parentId: "app/fixture",
 		});
 		await mount();
-		expect(container.querySelector(".rail-archived .count")?.textContent).toBe("1");
+		expect(container.querySelector(".rail-archived")?.getAttribute("aria-label")).toBe("Archived chats, 1");
 		await click(container.querySelector(".rail-archived"));
 		expect(container.querySelector(".archive-table a[href='/app/c/fixture']")).not.toBeNull();
 		expect(container.querySelector(".archive-table a[href='/app/c/child']")).toBeNull();
@@ -1633,7 +1633,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 				expect(operatorChips()).toBe(0);
 			}
 			expect(conversations[0]?.archivedAt).not.toBeNull();
-			expect(container.querySelector(".rail-archived")?.textContent).toBe("Archived 1");
+			expect(container.querySelector(".rail-archived")?.getAttribute("aria-label")).toBe("Archived chats, 1");
 			expect(container.querySelector(".conv:not(.rolling-row)")).toBeNull();
 		});
 	}
@@ -1744,7 +1744,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		// in both snapshots; the stale one also still holds the deleted chat,
 		// which would come back as the rail's one archived row.
 		expect(container.textContent).toContain("other archived chat");
-		expect(container.querySelector(".rail-archived")).toBeNull();
+		expect(container.querySelector(".rail-archived")?.getAttribute("aria-label")).toBe("Archived chats");
 	});
 
 	test("a declined confirm neither hides the row nor raises a toast", async () => {
@@ -3674,24 +3674,20 @@ describe("app notes and chat navigation", () => {
 		const rail = container.querySelector('nav[aria-label="Sidebar"]')!;
 		expect(rail.querySelector('input[aria-label="Search history"]')).not.toBeNull();
 		expect(rail.querySelector('button[aria-label="New side chat"]')).not.toBeNull();
-		expect(rail.querySelector('button[aria-label="You"]')).not.toBeNull();
+		expect(rail.querySelector('button[aria-label="Settings"]')).not.toBeNull();
 		expect(rail.textContent).not.toContain("Projects");
 		const rolling = rail.querySelector('a[href="/app/rolling"]')!;
-		expect(rolling.querySelector(".conv-title")?.textContent).toBe("Little Goblin");
+		expect(rolling.querySelector(".conv-title")?.textContent).toBe("Main chat");
 		expect(rolling.querySelector("img")).not.toBeNull();
 		await click(rolling);
 		expect(win.location.pathname).toBe("/app/rolling");
 	});
 
-	for (const [item, path] of [["Settings", "/app/settings"], ["Archive", "/app/archive"]] as const) {
-		test(`T4: You opens ${item}`, async () => {
-			await mount();
-			await click(container.querySelector('button[aria-label="You"]'));
-			await click([...container.querySelectorAll('[role="menuitem"]')]
-				.find((entry) => entry.textContent === item));
-			expect(win.location.pathname).toBe(path);
-		});
-	}
+	test("T4: the gear beside Search opens Settings", async () => {
+		await mount();
+		await click(container.querySelector('nav[aria-label="Sidebar"] button[aria-label="Settings"]'));
+		expect(win.location.pathname).toBe("/app/settings");
+	});
 
 	test("T5 and T6: panel hides on request and stays hidden after remount", async () => {
 		await mount();
@@ -3704,9 +3700,7 @@ describe("app notes and chat navigation", () => {
 		expect(container.querySelector("aside.goblin-column")).toBeNull();
 		await click(container.querySelector(".goblin-panel-toggle"));
 		expect(container.querySelector("aside.goblin-column")).not.toBeNull();
-		await click(container.querySelector('button[aria-label="You"]'));
-		await click([...container.querySelectorAll('[role="menuitem"]')]
-			.find((entry) => entry.textContent === "Settings"));
+		await click(container.querySelector('nav[aria-label="Sidebar"] button[aria-label="Settings"]'));
 		expect(container.querySelector("aside.goblin-column")).toBeNull();
 	});
 
@@ -3808,8 +3802,13 @@ describe("app notes and chat navigation", () => {
 	};
 
 	const notesTrigger = () => container.querySelector<HTMLButtonElement>("form.composer .notes-trigger");
+	const openNotes = async () => {
+		if (notesTrigger() !== null) return click(notesTrigger());
+		await click(container.querySelector('form.composer button[aria-label="Add"]'));
+		await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.startsWith("Notes")) ?? null);
+	};
 	const pinStaged = async (title: string) => {
-		await click(notesTrigger());
+		await openNotes();
 		await settleSlow();
 		await click(document.querySelector(`button[aria-label="Pin ${title}"]`));
 		await click(document.querySelector('button[aria-label="Close Notes"]'));
@@ -3842,11 +3841,11 @@ describe("app notes and chat navigation", () => {
 					if (result !== "failure") rollingReply = { conversationId: "app/roll-first", rolled: true };
 				} else if (result === "failure") failCreate = true;
 				await mount();
-				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				expect(notesTrigger()).toBeNull();
 				await changePinsInOtherTab(scope, [shopping, plans]);
 				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
 				await changePinsInOtherTab(scope, []);
-				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				expect(notesTrigger()).toBeNull();
 				await changePinsInOtherTab(scope, [plans]);
 				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
 
@@ -3893,7 +3892,7 @@ describe("app notes and chat navigation", () => {
 			createRefusedNotes = ["n-shopping"];
 			await act(async () => container.querySelector("form.composer")!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event));
 			await settle();
-			await click(notesTrigger());
+			await openNotes();
 			await settleSlow();
 			const pin = document.querySelector<HTMLButtonElement>('button[aria-label="Pin Later"]')!;
 			expect(pin.disabled).toBe(true);
@@ -3923,7 +3922,7 @@ describe("app notes and chat navigation", () => {
 			if (rolling) rollingHold = gate.promise;
 			else createHold = gate.promise;
 			await sendComposer("send these pins");
-			await click(notesTrigger());
+			await openNotes();
 			await settleSlow();
 			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Unpin Shopping"]')?.disabled).toBe(true);
 			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(true);
@@ -3951,7 +3950,7 @@ describe("app notes and chat navigation", () => {
 			await settle();
 			expect(composerText()).toBe("retry later");
 			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-shopping"]);
-			await click(notesTrigger());
+			await openNotes();
 			await settleSlow();
 			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(false);
 			await click(document.querySelector('button[aria-label="Pin Plans"]'));
@@ -4012,7 +4011,9 @@ describe("app notes and chat navigation", () => {
 		notes = [noteRow("Shopping")];
 		await mount();
 		expect(container.querySelector('button[aria-label="Attach a note"]')).toBeNull();
-		expect(notesTrigger()).not.toBeNull();
+		expect(notesTrigger()).toBeNull();
+		await openNotes();
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
 	});
 
 	test("a new chat stages a pinned note and creates the chat with it", async () => {
@@ -5191,7 +5192,7 @@ describe("app notes and chat navigation", () => {
 	const libraryRows = async () => {
 		await click(
 			[...container.querySelectorAll('.goblin-column [role="tab"]')].find(
-				(tab) => tab.textContent === "Library",
+				(tab) => tab.getAttribute("aria-label") === "Library",
 			),
 		);
 		return [...container.querySelectorAll(".goblin-column .goblin-panel-row strong")].map(
@@ -6374,7 +6375,7 @@ describe("notes and attention load failures surface (issue #213)", () => {
 	const needsHead = () => panel().querySelector('[aria-label="Needs you"] h2')?.textContent ?? null;
 	const library = async () => {
 		await click(
-			[...panel().querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Library"),
+			[...panel().querySelectorAll('[role="tab"]')].find((tab) => tab.getAttribute("aria-label") === "Library"),
 		);
 		return panel().querySelector('[role="tabpanel"]')!;
 	};
@@ -6598,10 +6599,11 @@ describe("chat width selector", () => {
 		await mount();
 		const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 		expect(container.querySelector('main > header button[aria-label^="Notes"]')).toBeNull();
+		await act(async () => container.querySelector<HTMLButtonElement>('form.composer button[aria-label="Add"]')?.click());
+		await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Notes")?.click());
+		await settle();
 		const trigger = container.querySelector<HTMLButtonElement>("form.composer .notes-trigger");
 		expect(trigger?.getAttribute("aria-label")).toBe("Notes");
-		await act(async () => trigger?.click());
-		await settle();
 		await act(async () => button("Pin Reading list")?.click());
 		await settle();
 		expect(trigger?.getAttribute("aria-label")).toBe("Notes, 1 pinned");

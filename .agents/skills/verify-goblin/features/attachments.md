@@ -7,7 +7,7 @@ files and the saved attachments.
 
 ## How to get to it (user POV)
 
-The composer's **Attach** button. **Files** is under the Goblin panel's
+The composer's **Add** (+) menu → **Attach a file**. **Files** is under the Goblin panel's
 **Library** tab. Direct: `${URL}files`.
 
 ## Driving it with agent-browser

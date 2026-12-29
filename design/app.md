@@ -523,7 +523,7 @@ icons beside the avatar. The operator tried both on a throwaway instance and
 picked the menu. Accepted cost: the tools take two clicks.
 
 **The phone bar folds three tools into a + menu (ruling 2026-11-22,
-#897).** On phone widths, Attach a file, Notes and Invoke a
+#897).** Desktop uses the same menu since 2026-12-28 (#1386). On phone widths, Attach a file, Notes and Invoke a
 skill sit behind one **Add** (+) button; Mic stays on the bar, since
 voice notes are a main phone action. The tools are gated in JSX on
 `usePhoneWidth`, not hidden by CSS. Send, Stop and Queue never shrink;
@@ -1129,14 +1129,18 @@ is for a fresh open of `/app/`, on a desktop and on a phone, and the URL becomes
 chats screen or of New chat stays there: its history entry already carries the
 app's tag.
 
-**Desktop.** No glyph gutter. Three columns:
-- Left list: search on top; then Little Goblin,
-  [Active](../GLOSSARY.md) and Bots (see [Home
-  screen](#home-screen-rulings-2026-11-23-919)). New side chat sits under
-  Little Goblin's side chats. A **You** control at the
-  bottom opens a menu with Settings and Archive. The sidebar toggle still
-  hides the whole list.
-- Centre: the chat, unchanged.
+**Desktop.** No glyph gutter and no icon rail. Three quiet columns
+(operator, 2026-12-28, #1386, approved mockup; the reference was Meta's
+Muse):
+- Left list: a Search pill with a Settings gear beside it; then **Main
+  chat**, **Side chats**, Bots and [Active](../GLOSSARY.md) (see [Home
+  screen](#home-screen-rulings-2026-11-23-919)). The Side chats heading
+  folds the list and carries two icons: Archived chats and New side chat.
+  A chat is one line: no preview, time or avatar. Active rows keep their
+  second line, because it says what waits. There is no menu or link at the
+  bottom; the operator rejected loose "Archived" and "Settings" text there.
+  The sidebar toggle still hides the whole list.
+- Centre: the chat ([below](#desktop-chat-column-ruling-2026-12-28-1386)).
 - Right: the [Goblin panel](../GLOSSARY.md), beside chat pages
   only. Non-chat pages keep the full pane width (#168). The panel can be
   hidden; open or hidden is a per-device preference in localStorage, like
@@ -1153,21 +1157,26 @@ app's tag.
   page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
-- Four tabs. Activity: busy conversations, delegations, program runs and
-  [feed posts](posts.md) (#845). Scheduled: programs and active reminders,
-  each with its next time, soonest first together, with paused programs
-  last (operator, 2026-12-25, #1244). "Nothing scheduled." shows only when
-  both are empty; a load failure says so. A bot's panel shows only what
-  belongs to that bot. Memory: recent memories, or a bot's `MEMORY.md`
-  (#1005). Library: notes and files. Each tab ends with a link to its full
-  page. Activity shows eight rows; when it hides any, "See all" opens the
+- Three icon tabs (operator, 2026-12-28, #1386). Activity: scheduled work,
+  then busy conversations, delegations, program runs and
+  [feed posts](posts.md) (#845). Scheduled work is programs and active
+  reminders, each with its next time, soonest first together, with paused
+  programs last (operator, 2026-12-25, #1244). It shows two and hides the
+  rest behind "Show N more". "Nothing scheduled." shows only when both are
+  empty; a load failure says so. A bot's panel shows only what belongs to
+  that bot. Memory: recent memories, or a bot's `MEMORY.md` (#1005).
+  Library: notes and files. Each tab ends with a link to its full page.
+  Activity shows eight rows; when it hides any, "See all" opens the
   Activity page (`/app/activity`), which lists every row and pages through
   older posts ([posts](posts.md#shape), #892).
-- Activity rows (ruling 2026-11-24, #931). A delegation shows its name, never
-  its brief: one long brief filled the panel and hid that the work had failed.
-  "Running" and "Earlier" group the rows. A mark shows running (a spinner),
-  needs input, or failed (red); words under the name say the same. A short time
-  sits at the right. A program row opens Programs.
+- Activity rows (ruling 2026-11-24, #931; 2026-12-28, #1386). A delegation
+  shows its name, never its brief: one long brief filled the panel and hid
+  that the work had failed. "Running", "Today", "Yesterday" and "Earlier"
+  group the rows. Each row is short: an icon tile, a title, one or two
+  lines and a time. The tile and the words show running, needs input, or
+  failed (red). A post shows the short title Goblin wrote
+  ([posts](posts.md)) and opens in place to its full text. A program row
+  opens Programs.
 - The avatar opens [Goblin's profile](../GLOSSARY.md): the
   Status, Memory, Skills and Log pages under one header that links them.
 - No Computer tab: a desktop shows from its Browser card instead (#863).
@@ -1206,6 +1215,28 @@ subagent runs ("Waiting on 2 subagents"). The chevron opens and closes the
 nest; it starts open. When the open chat has subagents, a This chat group
 lists all of them, finished ones too, so the panel is the way into a finished
 subagent.
+
+### Desktop chat column (ruling 2026-12-28, #1386)
+
+- Replies and the operator's messages are bubbles; the operator's is tinted
+  blue. Work headers and tool folds stay outside the bubble.
+- A centred time label shows before the first message, after a gap of 30
+  minutes, and at a new day.
+- Model, token and speed text shows on hover or keyboard focus, with the
+  reply's actions. Errors and "the answer was cut" always show.
+- The composer is one rounded row: **+**, the message box, memory, model,
+  thinking, context, Mic and Send. A draft longer than one line takes the
+  full width, with the controls under it.
+- Attach, Take a photo, Notes and Invoke a skill sit behind **+**, as on
+  phones (#897). The Notes button shows on the row when a note is pinned or
+  the panel was opened.
+- While the panel is open, the header drops the "Bot page" link and the
+  "Little Goblin" title, which the panel already shows, and the avatar
+  button becomes a panel icon.
+
+The phone layout does not change. It shares the panel sheet's new rows and
+tabs, and the new dark grey background and blue accent. The Android app's
+edge strips match the new background only from the next APK build.
 
 ### Home screen (rulings 2026-11-23, #919)
 
@@ -1272,7 +1303,9 @@ is now the home screen, and the avatar means only the agent.
   (28px), with its mark beside the time. Side chats have no indent; a thin
   line under the avatar joins them to the Little Goblin row. Project rows
   keep their chevron on the left. Search hits are matching messages, not
-  chat rows, and carry no mark, as before.
+  chat rows, and carry no mark, as before. Since 2026-12-28 (#1386) the
+  desktop list drops the avatar, time, line and indent; the phone chats
+  screen keeps this layout.
 - **Goblin's avatar** is in the chat header, and on a phone also in the chats
   bar. It opens the Goblin panel. Ring: busy anywhere, Telegram included.
   Number: the Attention items; `?` when they cannot be loaded.
@@ -1700,8 +1733,10 @@ unseen.
 ### Archive page (ruling 2026-11-07, operator pick)
 
 The archive grows without bound, so it is a page, not a rail section.
-The rail (and the phone chats list) shows one `Archived N` link, shown
-only when something is archived; it opens `/app/archive` (an app page key
+The phone chats list shows one `Archived N` link, shown only when
+something is archived. The desktop list has an archive icon beside Side
+chats, always shown, with the count in its label (ruling 2026-12-28,
+#1386). Both open `/app/archive` (an app page key
 in `app-routes.ts`, so it reloads). The page is a `.dtable` of every
 archived non-child chat, newest-archived first, grouped by archive month,
 with a client-side filter over title and preview and 100 rows per slice

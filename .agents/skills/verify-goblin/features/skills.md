@@ -12,9 +12,8 @@ The skill reviewer drafts skills after a turn.
 - **Browse:** Goblin's profile → Skills. Proposed skills appear before installed ones.
 - **Discard:** Skills page → a proposed skill → **Discard**. Also from
   **Needs you**, which opens the same page.
-- **Invoke:** Chat composer → **Invoke a skill** → select a catalog entry →
-  send a message. On phone widths, **Invoke a skill** is an item in the
-  composer's **Add** menu, beside **Attach a file** and **Notes**.
+- **Invoke:** Chat composer → **Add** (+) → **Invoke a skill** → select a
+  catalog entry → send a message.
 
 Skills are directories under `workspace/skills/` with a `SKILL.md` file.
 Goblin's seed includes built-in skills; the following small fixture gives a
@@ -43,7 +42,8 @@ agent-browser --session verify-skills open "${URL}skills"
 agent-browser --session verify-skills wait --text 'verify-example'
 agent-browser --session verify-skills find role button click --name 'New side chat'
 agent-browser --session verify-skills fill '[aria-label="Message draft"]' 'Use the skill for this turn.'
-agent-browser --session verify-skills find role button click --name 'Invoke a skill'
+agent-browser --session verify-skills find role button click --name 'Add' --exact
+agent-browser --session verify-skills find role menuitem click --name 'Invoke a skill'
 agent-browser --session verify-skills find text 'verify-example' click
 agent-browser --session verify-skills find role button click --name 'Send'
 agent-browser --session verify-skills wait --text 'verify-reply: Use the skill for this turn.'

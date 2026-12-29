@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { Archive, Plus } from "lucide-react";
 import type { ReactNode, Ref } from 'react';
 import {
 	Dialog,
@@ -115,6 +116,7 @@ export function HomeList({
 	onToggleBotSideChats,
 	renderRow,
 	navRef,
+	rail,
 }: {
 	home: Home;
 	currentConversationId: string | null;
@@ -130,6 +132,7 @@ export function HomeList({
 	onToggleBotSideChats: (id: string) => void;
 	renderRow: RenderRow;
 	navRef?: Ref<HTMLUListElement>;
+	rail?: { archived: number; archiveOpen: boolean; onOpenArchive: () => void };
 }) {
 	const { rolling, active, bots } = home.list;
 	const { sidePage } = home;
@@ -143,16 +146,39 @@ export function HomeList({
 				sideChatsOpen={sideChatsOpen}
 				onToggleSideChats={onToggleSideChats}
 				onOpen={onOpenRolling}
+				inRail={rail !== undefined}
 			/>
+			{rail !== undefined && (
+				<li className="rail-chats-label rail-side-label">
+					<button type="button" className="rail-side-toggle" aria-label="Side chats" aria-expanded={sideChatsOpen} onClick={onToggleSideChats}>
+						Side chats
+					</button>
+					<button
+						type="button"
+						className="rail-icon rail-archived"
+						aria-label={rail.archived > 0 ? `Archived chats, ${rail.archived}` : "Archived chats"}
+						title={rail.archived > 0 ? `Archived chats (${rail.archived})` : "Archived chats"}
+						aria-current={rail.archiveOpen ? "page" : undefined}
+						onClick={rail.onOpenArchive}
+					>
+						<Archive size={15} strokeWidth={1.75} aria-hidden="true" />
+					</button>
+					<button type="button" className="rail-icon" aria-label="New side chat" title="New side chat" onClick={() => onNewSideChat()}>
+						<Plus size={15} strokeWidth={1.75} aria-hidden="true" />
+					</button>
+				</li>
+			)}
 			{sideChatsOpen && sidePage.rows.map((row) => (
 				<li key={row.id} data-flip={row.id} className="side-chat">
 					{renderRow(row.conv, { mark: row.mark, line: row.line })}
 				</li>
 			))}
 			{sideChatsOpen && <MoreSideChats page={sidePage} />}
-			<li className="side-chat new-side-chat">
-				<button type="button" aria-label="New side chat" onClick={() => onNewSideChat()}>New side chat</button>
-			</li>
+			{rail === undefined && (
+				<li className="side-chat new-side-chat">
+					<button type="button" aria-label="New side chat" onClick={() => onNewSideChat()}>New side chat</button>
+				</li>
+			)}
 			<li className="rail-chats-label rail-bots-label">
 				Bots
 				{botRequest !== undefined && <AskBotDialog {...botRequest} />}
@@ -331,7 +357,7 @@ function LooseListItem({
 			: { kind: "conversation", id: target.conversationId },
 	);
 	return (
-		<li data-flip={row.id}>
+		<li data-flip={row.id} className="rail-active">
 			<div className={`conv${line === "" ? " bare" : ""}`} data-mark="needs">
 				<a
 					className="conv-main"

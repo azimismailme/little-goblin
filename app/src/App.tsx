@@ -65,6 +65,7 @@ import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.ts
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
 import type { JumpTarget } from "./ChatView.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
+import { Settings } from "lucide-react";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
 import { Composer } from "./chat/Composer.tsx";
@@ -1354,8 +1355,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		void acted("conversations");
 		return true;
 	};
-	const renderHomeList = (navRef: (node: HTMLElement | null) => void) => (
+	const renderHomeList = (navRef: (node: HTMLElement | null) => void, inRail = false) => (
 		<HomeList
+			{...(inRail ? { rail: { archived: archived.length, archiveOpen: page === "archive", onOpenArchive: () => void openArchive() } } : {})}
 			home={home}
 			currentConversationId={railCurrent}
 			expandedBotId={expandedBotId}
@@ -1381,7 +1383,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			working={panelData.working}
 			needs={goblin.attention?.length ?? null}
 			failed={goblin.attentionError}
-			{...(destination === "panel" ? { expanded: panelOpen } : {})}
+			{...(destination === "panel" ? { expanded: panelOpen, asPanelToggle: panelOpen && shownDesktop === null } : {})}
 			onClick={() => {
 				if (destination === "sheet") {
 					setGoblinSheetOpen(true);
@@ -1486,7 +1488,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						<input
 							className="rail-search"
 							type="search"
-							placeholder="Search history"
+							placeholder="Search"
 							aria-label="Search history"
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
@@ -1494,6 +1496,16 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								if (e.key === "Escape" && !isComposing(e)) setQuery("");
 							}}
 						/>
+						<button
+							type="button"
+							className="rail-icon rail-settings"
+							aria-label="Settings"
+							title="Settings"
+							aria-current={page === "settings" ? "page" : undefined}
+							onClick={() => void openPage("settings")}
+						>
+							<Settings size={19} strokeWidth={1.75} aria-hidden="true" />
+						</button>
 					</div>
 					<LiveLost />
 					<div className="rail-body">
@@ -1501,14 +1513,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							searchBody
 						) : (
 							<>
-								{renderHomeList(desktopFlipRef)}
-								{archivedRows}
+								{renderHomeList(desktopFlipRef, true)}
 							</>
 						)}
 					</div>
 					{listError !== null && <LoadFailed what="the chat list" reason={convError === null ? null : describe(convError)} onRetry={conversationsLive.refresh} />}
 					{rowError !== null && <p className="error" role="alert">{rowError}</p>}
-					{youMenu}
 				</nav>
 			)}
 			<main
@@ -1661,7 +1671,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					)}
 					{page === "window" && <span className="header-title">Context window</span>}
 					{page === "archive" && <span className="header-title">Archive</span>}
-									{page === "rolling" && <span className="header-title main-title">Little Goblin</span>}
+									{page === "rolling" && <span className={`header-title main-title${panelOpen && shownDesktop === null ? " panel-titled" : ""}`}>Little Goblin</span>}
 									{page === "bot" && <span className="header-title phone-title">{panelName}</span>}
 					{page === "notes" && <span className="header-title">Notes</span>}
 					{page === "note" && <span className="header-title">Note</span>}
@@ -1669,7 +1679,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						<span className="header-title">{PAGES.find((p) => p.key === page)?.label}</span>
 					)}
 					<div className="header-tools">
-					{(page === "rolling" || page === "chat") && (
+					{(page === "rolling" || page === "chat") && !(!phone && panelOpen && shownDesktop === null) && (
 						<button type="button" className="header-action bot-page-link" onClick={() => void openPanelProfile()}>Bot page</button>
 					)}
 					{chatTools && (

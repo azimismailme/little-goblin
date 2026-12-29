@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 const minute = (n: number) => new Date(Date.UTC(2026, 10, 21, 0, n)).toISOString();
-const post = (id: number): AppPost => ({ id, text: `Post ${id}`, createdAt: minute(id), conversation: null });
+const post = (id: number): AppPost => ({ id, title: null, text: `Post ${id}`, createdAt: minute(id), conversation: null });
 
 test("the activity page pages through older posts and keeps finished work in time order", async () => {
 	const kept = Array.from({ length: 5 }, (_, i) => post(5 - i));

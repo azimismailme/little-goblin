@@ -6,7 +6,7 @@ Service version, start time and uptime, memory state.
 
 ## How to get to it (user POV)
 
-**Bot page** in Little Goblin's chat header → **Status**. Direct: `${URL}status`.
+The goblin face in the right panel (its name is **Bot page**) → **Status**. Direct: `${URL}status`.
 
 ## Driving it with agent-browser
 

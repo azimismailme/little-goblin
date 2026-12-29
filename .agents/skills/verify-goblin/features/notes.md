@@ -7,14 +7,13 @@ or delete a selection.
 
 ## How to get to it (user POV)
 
-You → Settings → Notes. Little Goblin's Library → All notes also opens
+The Settings gear beside Search → Notes (phones: You → Settings). Little Goblin's Library → All notes also opens
 the manager.
 
 ## Driving it with agent-browser
 
 ```sh
-ab find role button click --name 'You'
-ab find role menuitem click --name 'Settings'
+ab find role button click --name 'Settings' --exact
 ab find role button click --name 'Notes Move, archive, and restore notes'
 ab find role button click --name 'New note'
 ab fill '[aria-label="Note title"]' 'verify note'
@@ -61,7 +60,7 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select rev, author_bot_id, wh
 ## Chat pins
 
 Create a fake note with a distinctive title and body. Send a message to
-start a roll, open the composer's **Notes** button (beside Attach), and
+start a roll, open the composer's **Add** (+) menu → **Notes**, and
 search for that note by the start of a word. Pin it and check the button's count
 and its hover list of pinned names. The chat header has no Notes button. Send another message and check the
 model request or its stored input for the pin notice. The title, ID, and

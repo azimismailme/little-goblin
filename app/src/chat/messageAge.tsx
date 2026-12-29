@@ -34,6 +34,30 @@ export function ageLabel(at: string, now = Date.now()): string {
 	return `${day}, ${hhmm(d)}`;
 }
 
+const TIME_MARK_GAP_MS = 30 * 60_000;
+
+export function timeMarks(messages: readonly UIMessage[], now = Date.now()): Map<string, string> {
+	const marks = new Map<string, string>();
+	const today = new Date(now).toDateString();
+	let previous: Date | null = null;
+	for (const message of messages) {
+		const at = messageCreatedAt(message);
+		if (at === null) continue;
+		const d = new Date(at);
+		if (Number.isNaN(d.getTime())) continue;
+		const near = previous !== null &&
+			d.getTime() - previous.getTime() < TIME_MARK_GAP_MS &&
+			previous.toDateString() === d.toDateString();
+		previous = d;
+		if (near) continue;
+		const day = d.toLocaleDateString(undefined, d.getFullYear() === new Date(now).getFullYear()
+			? { month: "short", day: "numeric" }
+			: { month: "short", day: "numeric", year: "numeric" });
+		marks.set(message.id, d.toDateString() === today ? hhmm(d) : `${day}, ${hhmm(d)}`);
+	}
+	return marks;
+}
+
 // The append stamp the server serves on every message (`created_at` of
 // the event row, merged into metadata at read; the turn finish stamp
 // writes the same key live). Narrowed, never trusted — pre-stamp rows

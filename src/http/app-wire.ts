@@ -705,6 +705,7 @@ export interface AppBusyConversation {
 
 export interface AppPost {
 	id: number;
+	title: string | null;
 	text: string;
 	createdAt: string;
 	conversation: { id: string; rolling: boolean } | null;

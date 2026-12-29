@@ -1,5 +1,7 @@
 import { headOf } from "../../src/text-head.ts";
 import { useEffect, useId, useState } from "react";
+import type { ReactNode } from "react";
+import { BookOpen, Brain, Check, Clock, FileText, List } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPost } from "../../src/http/app-wire.ts";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
@@ -17,20 +19,21 @@ import { ApiError, getBotMemory, getMemoryDocument, listMemoryDocuments } from "
 import { capitalized, yearIfOther } from "./opsShared.tsx";
 
 export type ActivityData = ReturnType<typeof useGoblinActivity>;
-type GoblinPanelTab = "activity" | "scheduled" | "memory" | "library";
+type GoblinPanelTab = "activity" | "memory" | "library";
 
 const TAB_KEY = "goblin.panelTab";
 const ACTIVE = new Set<OperatorDelegationItem["status"]>(["starting", "running", "needs_input"]);
 const FINISHED = new Set<OperatorDelegationItem["status"]>(["done", "failed", "stopped"]);
 const ACTIVITY_ROWS = 8;
 const SCHEDULED_ROWS = 8;
+const SCHEDULED_SHOWN = 2;
 const LIBRARY_ROWS = 6;
 const NEEDS_ROWS = 3;
 
 function loadTab(): GoblinPanelTab {
 	try {
 		const value = localStorage.getItem(TAB_KEY);
-		return value === "scheduled" || value === "memory" || value === "library" ? value : "activity";
+		return value === "memory" || value === "library" ? value : "activity";
 	} catch {
 		return "activity";
 	}
@@ -144,7 +147,8 @@ export interface ActivityItem {
 	time: string;
 	iso: string | null;
 	tone: "working" | "needs" | "failed" | "quiet" | "done";
-	post?: boolean;
+	kind?: "program" | "post";
+	body?: string;
 	action?: () => void;
 	subagents?: ActivityItem[];
 	expandedInitially?: boolean;
@@ -167,36 +171,65 @@ function at(iso: string | null): number {
 	return Number.isNaN(t) ? 0 : t;
 }
 
-export function PanelRow({ row }: { row: PanelRowData }) {
+export function PanelRow({ row, icon }: { row: PanelRowData; icon?: ReactNode }) {
 	const body = (
 		<>
+			{icon !== undefined && <span className="activity-tile scheduled-tile" aria-hidden="true">{icon}</span>}
 			<strong>{row.label}</strong>
 			<span>{row.detail}</span>
 		</>
 	);
-	if (row.action === undefined) return <div className="goblin-panel-row">{body}</div>;
+	const className = icon === undefined ? "goblin-panel-row" : "goblin-panel-row tiled";
+	if (row.action === undefined) return <div className={className}>{body}</div>;
 	return (
-		<button type="button" className="goblin-panel-row" onClick={row.action}>
+		<button type="button" className={className} onClick={row.action}>
 			{body}
 		</button>
 	);
 }
 
+function ActivityTile({ row }: { row: ActivityItem }) {
+	const busy = row.tone === "working" || row.tone === "needs" || row.tone === "failed";
+	const Icon = row.kind === "post" ? FileText : row.kind === "program" ? Clock : Check;
+	return (
+		<span className="activity-tile" aria-hidden="true">
+			{busy
+				? <span className={`mark mark-${row.tone}`}>{row.tone === "needs" ? "!" : null}</span>
+				: <span className="activity-icon" data-tone={row.tone}><Icon size={17} strokeWidth={1.7} /></span>}
+		</span>
+	);
+}
+
 export function ActivityRow({ row }: { row: ActivityItem }) {
 	const [expanded, setExpanded] = useState(row.expandedInitially ?? true);
+	const [open, setOpen] = useState(false);
 	const listId = useId();
+	const bodyId = useId();
 	const time = row.iso === null
 		? <span className="activity-time">{row.time}</span>
 		: <time className="activity-time" dateTime={row.iso} title={ts(row.iso)}>{row.time}</time>;
 	const children = (
 		<>
-			<span className={`mark mark-${row.tone === "done" ? "done" : row.tone}`} aria-hidden="true">{row.tone === "needs" ? "!" : null}</span>
+			<ActivityTile row={row} />
 			<strong>{row.label}</strong>
 			<span className="activity-detail">{row.detail}</span>
 			{time}
 		</>
 	);
-	const className = `goblin-panel-row activity-row${row.post === true ? " goblin-panel-post" : ""}${row.tone === "failed" ? " activity-failed" : ""}`;
+	const className = `goblin-panel-row activity-row${row.kind === "post" ? " goblin-panel-post" : ""}${row.tone === "failed" ? " activity-failed" : ""}`;
+	if (row.body !== undefined) {
+		return (
+			<div className="activity-row-wrap">
+				<button type="button" className={className} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((value) => !value)}>
+					{children}
+				</button>
+				<div id={bodyId} className="activity-body" hidden={!open}>
+					<p>{row.body}</p>
+					{row.action !== undefined && <button type="button" className="link" onClick={row.action}>Open chat</button>}
+				</div>
+			</div>
+		);
+	}
 	const body = row.action === undefined
 		? <div className={className}>{children}</div>
 		: <button type="button" className={className} onClick={row.action}>{children}</button>;
@@ -222,6 +255,26 @@ export function ActivityRow({ row }: { row: ActivityItem }) {
 			)}
 		</div>
 	);
+}
+
+function PanelSection({ title, children }: { title: string; children: ReactNode }) {
+	return (
+		<details className="panel-section" open>
+			<summary><h2 className="goblin-panel-group">{title}</h2></summary>
+			{children}
+		</details>
+	);
+}
+
+export function byDay(rows: readonly ActivityItem[], now = Date.now()): Array<{ title: string; rows: ActivityItem[] }> {
+	const today = new Date(now);
+	const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+	const startOfYesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).getTime();
+	return [
+		{ title: "Today", rows: rows.filter((row) => row.at >= startOfToday) },
+		{ title: "Yesterday", rows: rows.filter((row) => row.at >= startOfYesterday && row.at < startOfToday) },
+		{ title: "Earlier", rows: rows.filter((row) => row.at < startOfYesterday) },
+	].filter((group) => group.rows.length > 0);
 }
 
 export interface ActivityOpeners {
@@ -419,6 +472,7 @@ export function activityRows(
 				time: activityTime(iso),
 				iso,
 				tone: summary?.problem ? "failed" : "quiet",
+				kind: "program",
 				action: () => open.onOpenPage("programs"),
 			}];
 		}),
@@ -427,12 +481,13 @@ export function activityRows(
 			return {
 				key: `post:${post.id}`,
 				at: at(post.createdAt),
-				label: post.text,
-				detail: "Post",
+				label: post.title ?? headOf(flatLine(post.text.split("\n")[0] ?? ""), 80),
+				detail: post.title === null ? "Post" : oneLine(post.text),
+				body: post.text,
 				time: activityTime(post.createdAt),
 				iso: post.createdAt,
 				tone: "quiet",
-				post: true,
+				kind: "post",
 				...(source === null
 					? {}
 					: {
@@ -496,7 +551,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 		return () => { active = false; };
 	}, [props.botId, props.token, tab]);
 	const selectTab = (value: string | null) => {
-		if (value !== "activity" && value !== "scheduled" && value !== "memory" && value !== "library") return;
+		if (value !== "activity" && value !== "memory" && value !== "library") return;
 		setTab(value);
 		saveTab(value);
 	};
@@ -544,7 +599,9 @@ export function GoblinPanel(props: GoblinPanelProps) {
 		if (a.paused !== b.paused) return a.paused ? 1 : -1;
 		return a.sortAt - b.sortAt;
 	});
-	const scheduled = scheduledRows.slice(0, SCHEDULED_ROWS);
+	const [allScheduled, setAllScheduled] = useState(false);
+	const scheduled = scheduledRows.slice(0, allScheduled ? SCHEDULED_ROWS : SCHEDULED_SHOWN);
+	const moreScheduled = Math.min(scheduledRows.length, SCHEDULED_ROWS) - SCHEDULED_SHOWN;
 	const scheduledError = data.programsError === true && data.remindersError === true
 		? "Couldn't load programs or reminders."
 		: data.programsError === true
@@ -579,55 +636,73 @@ export function GoblinPanel(props: GoblinPanelProps) {
 						: <BotAvatar name={name} large />}
 				</button>
 				<strong>{name}</strong>
-				<span>{goblinStatusText(data.working)}</span>
-				<button type="button" className="goblin-panel-footer" onClick={props.onOpenProfile}>Bot page</button>
+				<span className="goblin-panel-status" data-busy={data.working > 0 || undefined}>{goblinStatusText(data.working)}</span>
+				{props.variant === "sheet" && <button type="button" className="goblin-panel-footer" onClick={props.onOpenProfile}>Bot page</button>}
 			</header>
-			{showNeeds && (
-				<section className="goblin-needs" aria-label="Needs you">
-					<h2>
-						{data.attentionError ? "Couldn't load what needs you." : `Needs you · ${attention.length}${props.hasCustomBots ? " · all bots" : ""}`}
-					</h2>
-					{attention.slice(0, NEEDS_ROWS).map((item) => (
-						<button
-							type="button"
-							className="goblin-need-row"
-							key={item.id}
-							onClick={() => props.onOpenTarget(item.target)}
-						>
-							<strong>{item.title}</strong>
-							<span>{item.detail}</span>
-						</button>
-					))}
-					{attention.length > NEEDS_ROWS && (
-						<button type="button" className="link" onClick={() => props.onOpenPage("attention")}>
-							See all {attention.length}
-						</button>
-					)}
-				</section>
-			)}
 			<Tabs value={tab} onValueChange={selectTab}>
 				<TabsList aria-label={`${name}'s work`}>
-					<TabsTab value="activity">Activity</TabsTab>
-					<TabsTab value="scheduled">Scheduled</TabsTab>
-					<TabsTab value="memory">Memory</TabsTab>
-					<TabsTab value="library">Library</TabsTab>
+					<TabsTab value="activity" aria-label="Activity" title="Activity"><List size={17} strokeWidth={1.7} aria-hidden="true" /></TabsTab>
+					<TabsTab value="memory" aria-label="Memory" title="Memory"><Brain size={17} strokeWidth={1.7} aria-hidden="true" /></TabsTab>
+					<TabsTab value="library" aria-label="Library" title="Library"><BookOpen size={17} strokeWidth={1.7} aria-hidden="true" /></TabsTab>
 				</TabsList>
+				{showNeeds && (
+					<section className="goblin-needs" aria-label="Needs you">
+						<h2>
+							{data.attentionError ? "Couldn't load what needs you." : `Needs you · ${attention.length}${props.hasCustomBots ? " · all bots" : ""}`}
+						</h2>
+						{attention.slice(0, NEEDS_ROWS).map((item) => (
+							<button
+								type="button"
+								className="goblin-need-row"
+								key={item.id}
+								onClick={() => props.onOpenTarget(item.target)}
+							>
+								<strong>{item.title}</strong>
+								<span>{item.detail}</span>
+							</button>
+						))}
+						{attention.length > NEEDS_ROWS && (
+							<button type="button" className="link" onClick={() => props.onOpenPage("attention")}>
+								See all {attention.length}
+							</button>
+						)}
+					</section>
+				)}
 				<TabsPanel value="activity">
 					<div className="goblin-panel-rows">
-						{all.thisChat !== null && (
-							<>
-								<h2 className="goblin-panel-group">This chat</h2>
-								<ActivityRow row={all.thisChat} />
-							</>
+						{(scheduledRows.length > 0 || scheduledError !== null) && (
+							<PanelSection title={scheduledRows.length === 0 ? "Scheduled" : `${scheduledRows.length} scheduled`}>
+								{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}
+								{scheduled.map((row) => (
+									<PanelRow key={row.key} row={row} icon={<Clock size={17} strokeWidth={1.7} />} />
+								))}
+								{moreScheduled > 0 && (
+									<button type="button" className="goblin-panel-footer" aria-expanded={allScheduled} onClick={() => setAllScheduled((value) => !value)}>
+										{allScheduled ? "Show fewer" : `Show ${moreScheduled} more`}
+									</button>
+								)}
+							</PanelSection>
 						)}
-						{(running.length > 0 || otherBusy > 0) && <h2 className="goblin-panel-group">Running</h2>}
-						{running.map((row) => (
-							<ActivityRow key={row.key} row={row} />
-						))}
-						{otherBusy > 0 && <ActivityRow row={otherBusyRow(otherBusy)} />}
-						{finished.length > 0 && <h2 className="goblin-panel-group">Earlier</h2>}
-						{finished.map((row) => (
-							<ActivityRow key={row.key} row={row} />
+						{all.thisChat !== null && (
+							<PanelSection title="This chat">
+								<ActivityRow row={all.thisChat} />
+							</PanelSection>
+						)}
+						{(running.length > 0 || otherBusy > 0) && (
+							<PanelSection title="Running">
+								{running.map((row) => (
+									<ActivityRow key={row.key} row={row} />
+								))}
+								{otherBusy > 0 && <ActivityRow row={otherBusyRow(otherBusy)} />}
+							</PanelSection>
+						)}
+						{scheduledRows.length === 0 && scheduledError === null && <p className="empty">Nothing scheduled.</p>}
+						{byDay(finished).map((group) => (
+							<PanelSection key={group.title} title={group.title}>
+								{group.rows.map((row) => (
+									<ActivityRow key={row.key} row={row} />
+								))}
+							</PanelSection>
 						))}
 						{running.length === 0 && otherBusy === 0 && finished.length === 0 && (
 							<p className="empty">Nothing running.</p>
@@ -643,6 +718,13 @@ export function GoblinPanel(props: GoblinPanelProps) {
 								See all
 							</button>
 						)}
+						<button
+							type="button"
+							className="goblin-panel-footer"
+							onClick={() => props.onOpenPage("programs")}
+						>
+							All programs
+						</button>
 						<button
 							type="button"
 							className="goblin-panel-footer"
@@ -668,22 +750,6 @@ export function GoblinPanel(props: GoblinPanelProps) {
 							{props.botId === undefined ? "All memories" : "Open on bot page"}
 						</button>
 					</div>
-				</TabsPanel>
-				<TabsPanel value="scheduled">
-					<div className="goblin-panel-rows">
-						{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}
-						{scheduled.map((row) => (
-							<PanelRow key={row.key} row={row} />
-						))}
-						{scheduled.length === 0 && scheduledError === null && <p className="empty">Nothing scheduled.</p>}
-					</div>
-					<button
-						type="button"
-						className="goblin-panel-footer"
-						onClick={() => props.onOpenPage("programs")}
-					>
-						All programs
-					</button>
 				</TabsPanel>
 				<TabsPanel value="library">
 					<div className="goblin-panel-rows">

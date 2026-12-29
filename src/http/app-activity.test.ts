@@ -5,7 +5,8 @@ import { HeadlessSink, waitUntil } from "../testkit.ts";
 import { userMessage } from "../runtime.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { postTool } from "../agent/tools/post.ts";
-import { POSTS_KEPT } from "../posts.ts";
+import { Database } from "bun:sqlite";
+import { makePosts, POST_TITLE_MAX_CHARS, POSTS_KEPT } from "../posts.ts";
 import { POSTS_PAGE } from "./app-activity.ts";
 
 test("activity is empty at idle and method/auth gates match app routes", async () => {
@@ -91,7 +92,7 @@ test("activity lists a live Rolling chat turn", async () => {
 test("a post the model makes in an app chat shows in activity and links to that chat", async () => {
 	const model = sdkScript();
 	model.script(
-		{ kind: "reply", parts: [{ type: "tool-call", toolName: "post", input: { text: "  Backup finished.\nAll 3 disks OK.  " } }] },
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "post", input: { title: " Backup finished ", text: "  Backup finished.\nAll 3 disks OK.  " } }] },
 		{ kind: "reply", parts: [{ type: "text", text: "posted" }] },
 	);
 	const rig: ReturnType<typeof setup> = setup({
@@ -117,7 +118,7 @@ test("a post the model makes in an app chat shows in activity and links to that 
 		await waitUntil(() => model.calls() === 2 && runtime.busyConversations().length === 0, "turn settles");
 		const result = await (await call("/api/app/activity")).json() as AppActivityResponse;
 		expect(result.posts).toHaveLength(1);
-		expect(result.posts[0]).toMatchObject({ id: 1, text: "Backup finished.\nAll 3 disks OK.", conversation: { id: "app/nightly", rolling: false } });
+		expect(result.posts[0]).toMatchObject({ id: 1, title: "Backup finished", text: "Backup finished.\nAll 3 disks OK.", conversation: { id: "app/nightly", rolling: false } });
 		expect(Number.isNaN(Date.parse(result.posts[0]!.createdAt))).toBe(false);
 	} finally {
 		http.stop();
@@ -182,4 +183,16 @@ test("posts pages through every kept post, newest first, behind the app gate", a
 	} finally {
 		http.stop();
 	}
+});
+
+test("a posts table from before titles keeps its rows and takes titled posts", () => {
+	const db = new Database(":memory:");
+	db.run("CREATE TABLE posts (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)");
+	db.run("INSERT INTO posts (conversation_id, text, created_at) VALUES ('app/a', 'old post', '2026-12-01T00:00:00.000Z')");
+	const posts = makePosts(db, () => new Date("2026-12-28T00:00:00.000Z"));
+	posts.add({ conversationId: "app/a", title: "New", text: "new post" });
+	expect(posts.recent(5).map((post) => [post.title, post.text])).toEqual([["New", "new post"], [null, "old post"]]);
+	expect(() => posts.add({ conversationId: "app/a", title: "  ", text: "x" })).toThrow("title cannot be blank");
+	expect(() => posts.add({ conversationId: "app/a", title: "t".repeat(POST_TITLE_MAX_CHARS + 1), text: "x" })).toThrow("title is at most");
+	db.close();
 });
